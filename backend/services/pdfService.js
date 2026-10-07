@@ -37,7 +37,14 @@ function buildHtml(data, type, opts = {}) {
   const co          = data.company    || {};
   const addr        = co.address      || {};
   const udyamNumber = (co.settings?.udyamNumber || '').trim();
-  const coBank  = isInv ? (data.bankDetails || co.bankDetails || {}) : {};
+  // Per-field fallback: an invoice snapshot with blank fields (e.g. saved from the edit
+  // modal) must not hide the company's current bank details.
+  const snapBank = (isInv && data.bankDetails) || {};
+  const liveBank = (isInv && co.bankDetails) || {};
+  const coBank  = isInv
+    ? Object.fromEntries(['bankName','accountName','accountNumber','ifsc','upiId','qrCode']
+        .map(k => [k, String(snapBank[k] || '').trim() ? snapBank[k] : (liveBank[k] || '')]))
+    : {};
   const sClr    = STATUS_CLR[data.status] || '#94a3b8';
 
   // ── Determine IGST vs CGST/SGST ───────────────────────────

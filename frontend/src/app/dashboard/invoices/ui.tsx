@@ -547,7 +547,6 @@ export function EditModal({ inv, cid, onClose, onDone, isSuperAdmin }: any) {
     dueDate:      inv.dueDate      ? new Date(inv.dueDate).toISOString().slice(0, 10) : '',
     paymentTerms: inv.paymentTerms || 'Net 30',
     notes:        inv.notes        || '',
-    bankDetails:  inv.bankDetails  || { bankName: '', accountNumber: '', ifsc: '', accountName: '', upiId: '' },
     items:        inv.items        || [BLANK()],
   });
   const [saving, setSaving] = useState(false);
