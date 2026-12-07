@@ -171,6 +171,10 @@ router.post(  '/companies/:companyId/employees',                ...authAdmin, pa
 router.get(   '/companies/:companyId/employees/next-code',      ...authAdmin, payroll.nextEmpCode);
 router.put(   '/companies/:companyId/employees/:id',            ...authAdmin, payroll.updateEmployee);
 router.delete('/companies/:companyId/employees/:id',            ...authAdmin, payroll.deleteEmployee);
+router.get(   '/companies/:companyId/employees/:id/documents',              ...authAdmin, payroll.listEmployeeDocuments);
+router.post(  '/companies/:companyId/employees/:id/documents',              ...authAdmin, payroll.uploadEmployeeDocument);
+router.get(   '/companies/:companyId/employees/:id/documents/:docId/file',  ...authAdmin, payroll.getEmployeeDocumentFile);
+router.delete('/companies/:companyId/employees/:id/documents/:docId',       ...authAdmin, payroll.deleteEmployeeDocument);
 
 router.get(   '/companies/:companyId/payslips',                 ...authAdmin, payroll.listPayslips);
 router.get(   '/companies/:companyId/payslips/preview',         ...authAdmin, payroll.previewPayslips);
