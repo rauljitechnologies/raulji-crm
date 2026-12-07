@@ -133,7 +133,7 @@ function buildHtml(data, type, opts = {}) {
           <td style="padding:8px 12px;font-size:12px;font-weight:700;color:#0f172a;text-align:right">${inr(e.tax)}</td>
         </tr>`).join('');
       return `
-        <div style="padding:0 40px;margin-top:6px">
+        <div class="no-break" style="padding:0 40px;margin-top:6px">
           <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:#1f293f;border-bottom:2px solid #3199d4;padding-bottom:6px;margin-bottom:0">Tax Summary — Intra-State (${coStateName || 'Same State'})</div>
           <table cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;font-size:11px">
             <thead>
@@ -172,7 +172,7 @@ function buildHtml(data, type, opts = {}) {
           <td style="padding:8px 12px;font-size:12px;font-weight:700;color:#0f172a;text-align:right">${inr(e.tax)}</td>
         </tr>`).join('');
       return `
-        <div style="padding:0 40px;margin-top:6px">
+        <div class="no-break" style="padding:0 40px;margin-top:6px">
           <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:#1f293f;border-bottom:2px solid #3199d4;padding-bottom:6px;margin-bottom:0">Tax Summary — Inter-State IGST${clientStateName ? ' (Supply to ' + clientStateName + ')' : ''}</div>
           <table cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;font-size:11px">
             <thead>
@@ -263,9 +263,15 @@ function buildHtml(data, type, opts = {}) {
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; color: #1e293b; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  @media print { @page { size: A4; margin: 0; } }
-  .no-break { page-break-inside: avoid; }
-  .page-wrap { padding-bottom: 10mm; }
+  /* Page margins come from the PDF options: this Chromium ignores @page margins */
+  @page { size: A4; }
+  /* Chrome repeats <tfoot> on every page, which printed the totals on page 1 of a
+     2-page invoice. Render it as a normal row group so totals appear once, at the end. */
+  tfoot { display: table-row-group; }
+  thead { display: table-header-group; }
+  tr { page-break-inside: avoid; break-inside: avoid; }
+  .no-break { page-break-inside: avoid; break-inside: avoid; }
+  .page-wrap { padding-bottom: 0; }
 </style>
 </head>
 <body>
@@ -396,7 +402,7 @@ function buildHtml(data, type, opts = {}) {
 ${taxSummaryBlock}
 
 <!-- NOTES + TERMS + BANK -->
-<table cellpadding="0" cellspacing="0" style="width:100%;padding:22px 40px 0;border-collapse:separate;border-spacing:0">
+<table class="no-break" cellpadding="0" cellspacing="0" style="width:100%;padding:22px 40px 0;border-collapse:separate;border-spacing:0">
   <tr>
     <td style="width:50%;vertical-align:top;padding-right:12px">
       ${data.notes ? `
@@ -416,7 +422,7 @@ ${taxSummaryBlock}
 </table>
 
 <!-- BANK DETAILS -->
-${payBlock ? `<div style="padding:0 40px 20px">${payBlock}</div>` : ''}
+${payBlock ? `<div class="no-break" style="padding:0 40px 20px">${payBlock}</div>` : ''}
 
 
 </div><!-- /max-width wrapper -->
@@ -430,7 +436,8 @@ async function generatePdf(html, filename) {
     const htmlPdf = require('html-pdf-node');
     const buffer  = await htmlPdf.generatePdf({ content: html }, {
       format: 'A4', printBackground: true,
-      margin: { top: '0', bottom: '0', left: '0', right: '0' }
+      // Top/bottom margin so page 2+ doesn't start flush against the paper edge
+      margin: { top: '8mm', bottom: '4mm', left: '0', right: '0' }
     });
     return { buffer, html };
   } catch {
