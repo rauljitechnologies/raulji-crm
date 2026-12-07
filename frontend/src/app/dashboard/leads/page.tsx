@@ -9,7 +9,27 @@ import { SERVICE_OPTIONS, SERVICE_COLOR } from '@/lib/services';
 const STATUSES = [{value:'',label:'All Status'},{value:'NEW',label:'New'},{value:'CONTACTED',label:'Contacted'},{value:'QUALIFIED',label:'Qualified'},{value:'PROPOSAL_SENT',label:'Proposal'},{value:'NEGOTIATION',label:'Negotiation'},{value:'WON',label:'Won'},{value:'LOST',label:'Lost'}];
 const SOURCES  = [{value:'',label:'All Sources'},{value:'FACEBOOK',label:'Facebook'},{value:'GOOGLE',label:'Google'},{value:'WHATSAPP',label:'WhatsApp'},{value:'REFERRAL',label:'Referral'},{value:'ORGANIC',label:'Organic'},{value:'WEBSITE_FORM',label:'Website Form'},{value:'MANUAL',label:'Manual'}];
 
-const BLANK_FORM = { name:'',email:'',phone:'',city:'',state:'',country:'India',service:'',source:'MANUAL',status:'NEW',priority:'MEDIUM',dealValue:'',message:'',notes:'' };
+// Attribution captured with every lead: the campaign that paid for it, the GA
+// identifiers that tie it to a session, and the page it was submitted from.
+const ATTRIBUTION_FIELDS: { key: string; label: string; placeholder: string }[] = [
+  { key:'leadSource',      label:'Lead Source',   placeholder:'shopify-seo' },
+  { key:'utmSource',       label:'UTM Source',    placeholder:'google' },
+  { key:'utmMedium',       label:'UTM Medium',    placeholder:'cpc' },
+  { key:'utmCampaign',     label:'UTM Campaign',  placeholder:'brand-search' },
+  { key:'utmTerm',         label:'UTM Term',      placeholder:'shopify developer' },
+  { key:'utmContent',      label:'UTM Content',   placeholder:'ad-variant-b' },
+  { key:'gclid',           label:'GCLID',         placeholder:'Cj0KCQ…' },
+  { key:'gaClientId',      label:'GA Client ID',  placeholder:'1234567890.1699999999' },
+  { key:'gaSessionId',     label:'GA Session ID', placeholder:'1699999999' },
+  { key:'gaSessionNumber', label:'GA Session',    placeholder:'2' },
+  { key:'pageUrl',         label:'Lead Page URL', placeholder:'https://example.com/contact-us/' },
+  { key:'pageName',        label:'Page Name',     placeholder:'Contact Us' },
+];
+
+const BLANK_FORM = {
+  name:'',email:'',phone:'',city:'',state:'',country:'India',service:'',source:'MANUAL',status:'NEW',priority:'MEDIUM',dealValue:'',message:'',notes:'',
+  ...Object.fromEntries(ATTRIBUTION_FIELDS.map(f => [f.key, ''])),
+};
 
 const lbl: React.CSSProperties = { fontSize: 12, fontWeight: 600, color: 'var(--text-2)', marginBottom: 4, display: 'block' };
 
@@ -157,10 +177,10 @@ export default function LeadsPage() {
 
         <div className="lux-card p-0 overflow-hidden" style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 18 }}>
           <div className="table-scroll">
-            <table className="w-full text-xs border-collapse" style={{ tableLayout:'fixed', minWidth:960 }}>
-              <colgroup><col width="190"/><col width="95"/><col width="130"/><col width="90"/><col width="95"/><col width="160"/><col width="70"/><col width="90"/><col width="85"/>{isSuperAdmin && <col width="60"/>}</colgroup>
+            <table className="w-full text-xs border-collapse" style={{ tableLayout:'fixed', minWidth:1260 }}>
+              <colgroup><col width="190"/><col width="95"/><col width="120"/><col width="90"/><col width="95"/><col width="140"/><col width="150"/><col width="150"/><col width="70"/><col width="90"/><col width="85"/>{isSuperAdmin && <col width="60"/>}</colgroup>
               <thead><tr style={{ background: 'var(--surface-2)', borderBottom: '1px solid var(--border)' }}>
-                {['Name / Location','Phone','Service','Source','Status','Message','Score','Assigned','Created', ...(isSuperAdmin ? [''] : [])].map((h, i) => (
+                {['Name / Location','Phone','Service','Source','Status','Message','Campaign','Page','Score','Assigned','Created', ...(isSuperAdmin ? [''] : [])].map((h, i) => (
                   <th key={h || `col-${i}`} className="tbl-th" style={{ padding: '10px 12px' }}>{h}</th>
                 ))}
               </tr></thead>
@@ -174,6 +194,8 @@ export default function LeadsPage() {
                       <td style={{ padding: '12px' }}><Skeleton w={56} h={12} /></td>
                       <td style={{ padding: '12px' }}><Skeleton w={64} h={16} r={9999} /></td>
                       <td style={{ padding: '12px' }}><Skeleton w={120} h={12} /></td>
+                      <td style={{ padding: '12px' }}><Skeleton w={110} h={12} /></td>
+                      <td style={{ padding: '12px' }}><Skeleton w={110} h={12} /></td>
                       <td style={{ padding: '12px' }}><Skeleton w={36} h={12} /></td>
                       <td style={{ padding: '12px' }}><Skeleton w={54} h={12} /></td>
                       <td style={{ padding: '12px' }}><Skeleton w={54} h={12} /></td>
@@ -181,7 +203,7 @@ export default function LeadsPage() {
                     </tr>
                   ))
                 ) : leads.length === 0 ? (
-                  <tr><td colSpan={isSuperAdmin ? 10 : 9}>
+                  <tr><td colSpan={isSuperAdmin ? 12 : 11}>
                     <div className="py-14 text-center flex flex-col items-center gap-3">
                       <div className="flex items-center justify-center" style={{ width: 52, height: 52, borderRadius: 17, background: 'var(--primary-soft)', color: 'var(--primary)' }}>
                         <NavIcon name="leads" size={22} />
@@ -229,6 +251,39 @@ export default function LeadsPage() {
                     <td style={{ padding: '10px 12px' }}><Badge status={l.status?.toLowerCase()} label={l.status} /></td>
                     <td style={{ padding: '10px 12px', color: 'var(--text-2)' }}>
                       {l.message ? <span className="truncate block max-w-[148px]" title={l.message}>{l.message}</span> : <span style={{ color: 'var(--text-3)' }}>—</span>}
+                    </td>
+                    <td style={{ padding: '10px 12px', color: 'var(--text-2)' }}>
+                      {(() => {
+                        const campaign = l.utmCampaign || l.leadSource;
+                        const via = [l.utmSource, l.utmMedium].filter(Boolean).join(' / ');
+                        if (!campaign && !via && !l.gclid) return <span style={{ color: 'var(--text-3)' }}>—</span>;
+                        return (
+                          <>
+                            <div className="truncate" title={campaign || undefined}>{campaign || '—'}</div>
+                            <div className="truncate" style={{ fontSize: 10, color: 'var(--text-3)' }} title={via || undefined}>
+                              {via}{l.gclid ? `${via ? ' · ' : ''}GCLID` : ''}
+                            </div>
+                          </>
+                        );
+                      })()}
+                    </td>
+                    <td style={{ padding: '10px 12px', color: 'var(--text-2)' }}>
+                      {(() => {
+                        const url  = l.pageUrl || cf(l, 'page_url');
+                        const name = l.pageName || cf(l, 'form_title');
+                        if (!url && !name) return <span style={{ color: 'var(--text-3)' }}>—</span>;
+                        return (
+                          <>
+                            <div className="truncate" title={name || undefined}>{name || '—'}</div>
+                            {url && (
+                              <a href={url} target="_blank" rel="noopener noreferrer" className="truncate block hover:underline"
+                                style={{ fontSize: 10, color: 'var(--primary)' }} title={url}>
+                                {url.replace(/^https?:\/\/(www\.)?/, '')}
+                              </a>
+                            )}
+                          </>
+                        );
+                      })()}
                     </td>
                     <td style={{ padding: '10px 12px' }}><ScoreBar score={l.aiScore} /></td>
                     <td style={{ padding: '10px 12px', color: 'var(--text-2)', whiteSpace: 'nowrap' }}>{l.assignedTo?.name?.split(' ')[0]||'—'}</td>
@@ -321,6 +376,17 @@ export default function LeadsPage() {
             <label style={{ ...lbl, marginBottom: 0 }}>Notes</label>
             <textarea rows={2} className="fld" style={{ resize: 'none', fontSize: 12 }} value={form.notes} onChange={(e:any)=>setForm((f:any)=>({...f,notes:e.target.value}))} placeholder="Any notes..." />
           </div>
+          {/* Website forms fill these in automatically; collapsed here so manual
+              entry stays quick, but still available when a lead is keyed in by hand. */}
+          <details style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+            <summary style={{ ...lbl, marginBottom: 0, cursor: 'pointer' }}>Marketing Attribution &amp; Tracking (optional)</summary>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3" style={{ marginTop: 10 }}>
+              {ATTRIBUTION_FIELDS.map(f => (
+                <Input key={f.key} label={f.label} value={form[f.key]} placeholder={f.placeholder}
+                  onChange={(e:any)=>setForm((prev:any)=>({...prev,[f.key]:e.target.value}))} />
+              ))}
+            </div>
+          </details>
         </div>
       </Modal>
 

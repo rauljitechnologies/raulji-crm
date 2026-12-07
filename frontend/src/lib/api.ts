@@ -182,6 +182,10 @@ export const payrollApi = {
   updateEmployee: (cid: string, id: string, body: any) => request<any>(`/companies/${cid}/employees/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   removeEmployee: (cid: string, id: string)            => request<any>(`/companies/${cid}/employees/${id}`, { method: 'DELETE' }),
   nextEmpCode:    (cid: string, prefix?: string)       => request<any>(`/companies/${cid}/employees/next-code?${new URLSearchParams(prefix ? { prefix } : {})}`),
+  listDocs:       (cid: string, id: string)            => request<any>(`/companies/${cid}/employees/${id}/documents`),
+  uploadDoc:      (cid: string, id: string, body: any) => request<any>(`/companies/${cid}/employees/${id}/documents`, { method: 'POST', body: JSON.stringify(body) }),
+  removeDoc:      (cid: string, id: string, docId: string) => request<any>(`/companies/${cid}/employees/${id}/documents/${docId}`, { method: 'DELETE' }),
+  docFileUrl:     (cid: string, id: string, docId: string) => `${BASE}/companies/${cid}/employees/${id}/documents/${docId}/file`,
 
   listPayslips:   (cid: string, params?: any)          => request<any>(`/companies/${cid}/payslips?${new URLSearchParams(params||{})}`),
   previewSlips:   (cid: string, params: any)           => request<any>(`/companies/${cid}/payslips/preview?${new URLSearchParams(params)}`),

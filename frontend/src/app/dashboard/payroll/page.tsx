@@ -4,7 +4,7 @@ import { companyApi, payrollApi } from '@/lib/api';
 import { Topbar, Card, Btn, Input, useToast, Empty } from '@/components/ui';
 import {
   MONTHS, inr, inrShort, dateStr, th, td, Stat, StatusPill,
-  EmployeeModal, GenerateModal, PayslipEditModal, PayslipViewModal,
+  EmployeeModal, EmployeeDocsModal, GenerateModal, PayslipEditModal, PayslipViewModal, maskAadhaar,
 } from './ui';
 
 const YEARS = Array.from({ length: 7 }, (_, i) => String(new Date().getFullYear() - 3 + i));
@@ -34,6 +34,7 @@ export default function PayrollPage() {
 
   const [showEmp, setShowEmp] = useState(false);
   const [editEmp, setEditEmp] = useState<any>(null);
+  const [docsEmp, setDocsEmp] = useState<any>(null);
   const [showGen, setShowGen] = useState(false);
   const [editSlip, setEditSlip] = useState<any>(null);
   const [viewSlip, setViewSlip] = useState<any>(null);
@@ -171,7 +172,7 @@ export default function PayrollPage() {
                     <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                       <thead>
                         <tr style={{ background: 'var(--surface-2)' }}>
-                          {['Employee ID', 'Name', 'Designation', 'Joined', 'PAN', 'Gross', 'Deductions', 'Net', 'Status', ''].map((h, i) => (
+                          {['Employee ID', 'Name', 'Designation', 'Joined', 'PAN / Aadhaar', 'Gross', 'Deductions', 'Net', 'Status', ''].map((h, i) => (
                             <th key={h + i} style={{ ...th, textAlign: ['Gross', 'Deductions', 'Net'].includes(h) ? 'right' : 'left' }}>{h}</th>
                           ))}
                         </tr>
@@ -190,7 +191,10 @@ export default function PayrollPage() {
                               </td>
                               <td style={{ ...td, color: 'var(--text-2)' }}>{e.designation || '—'}</td>
                               <td style={{ ...td, color: 'var(--text-2)' }}>{dateStr(e.dateOfJoining)}</td>
-                              <td style={{ ...td, fontFamily: 'monospace', color: 'var(--text-2)' }}>{e.panNo || '—'}</td>
+                              <td style={{ ...td, fontFamily: 'monospace', color: 'var(--text-2)' }}>
+                                <div>{e.panNo || '—'}</div>
+                                {e.aadhaarNo && <div style={{ fontSize: 11, color: 'var(--text-3)' }}>{maskAadhaar(e.aadhaarNo)}</div>}
+                              </td>
                               <td style={{ ...td, textAlign: 'right' }}>{inr(gross)}</td>
                               <td style={{ ...td, textAlign: 'right', color: 'var(--danger-ink)' }}>{inr(ded)}</td>
                               <td style={{ ...td, textAlign: 'right', fontWeight: 700 }}>{inr(gross - ded)}</td>
@@ -198,6 +202,9 @@ export default function PayrollPage() {
                               <td style={td}>
                                 <div style={{ display: 'flex', gap: 6 }}>
                                   <Btn size="sm" variant="ghost" style={{ padding: '3px 8px', fontSize: 11 }} onClick={() => { setEditEmp(e); setShowEmp(true); }}>Edit</Btn>
+                                  <Btn size="sm" variant="ghost" style={{ padding: '3px 8px', fontSize: 11 }} onClick={() => setDocsEmp(e)}>
+                                    Docs{e._count?.documents ? ` (${e._count.documents})` : ''}
+                                  </Btn>
                                   <Btn size="sm" variant="danger" style={{ padding: '3px 8px', fontSize: 11 }} onClick={() => removeEmployee(e)}>Remove</Btn>
                                 </div>
                               </td>
@@ -283,6 +290,7 @@ export default function PayrollPage() {
       </div>
 
       {showEmp  && <EmployeeModal cid={cid} editing={editEmp} onClose={() => setShowEmp(false)} onDone={load} />}
+      {docsEmp  && <EmployeeDocsModal cid={cid} employee={docsEmp} onClose={() => setDocsEmp(null)} onChanged={load} />}
       {showGen  && <GenerateModal cid={cid} month={month} year={year} onClose={() => setShowGen(false)}
                      onDone={(m: number, y: number) => { setMonth(m); setYear(y); setTab('payslips'); load(); }} />}
       {editSlip && <PayslipEditModal cid={cid} slip={editSlip} onClose={() => setEditSlip(null)} onDone={load} />}

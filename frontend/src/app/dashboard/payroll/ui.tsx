@@ -74,10 +74,15 @@ const sectionLbl: React.CSSProperties = {
   letterSpacing: '0.08em', marginTop: 4, marginBottom: 2,
 };
 
+// "123456789012" → "1234 5678 9012" (max 12 digits)
+export const fmtAadhaar = (v: string) => v.replace(/\D/g, '').slice(0, 12).replace(/(\d{4})(?=\d)/g, '$1 ');
+// Show only the last 4 digits in lists
+export const maskAadhaar = (v?: string | null) => (v ? 'XXXX XXXX ' + v.slice(-4) : '—');
+
 // ─── Employee add / edit ──────────────────────────────────────
 const BLANK_EMP = () => ({
   empCode: '', name: '', designation: '', department: '', gender: 'Male', email: '', phone: '',
-  panNo: '', uanNo: '', dateOfJoining: '', dateOfLeaving: '', status: 'ACTIVE',
+  panNo: '', uanNo: '', dateOfBirth: '', aadhaarNo: '', passportNo: '', dateOfJoining: '', dateOfLeaving: '', status: 'ACTIVE',
   bankName: '', accountNumber: '', ifsc: '',
   basic: '', hra: '', otherAllowance: '',
   incomeTax: '', providentFund: '', pfPercent: '', professionalTax: '200', otherDeduction: '', notes: '',
@@ -95,6 +100,8 @@ export function EmployeeModal({ cid, editing, onClose, onDone }: any) {
       bankName: editing.bankName || '', accountNumber: editing.accountNumber || '', ifsc: editing.ifsc || '',
       notes: editing.notes || '',
       dateOfJoining: d(editing.dateOfJoining), dateOfLeaving: d(editing.dateOfLeaving),
+      dateOfBirth: d(editing.dateOfBirth),
+      aadhaarNo: fmtAadhaar(editing.aadhaarNo || ''), passportNo: editing.passportNo || '',
       basic: n(editing.basic), hra: n(editing.hra), otherAllowance: n(editing.otherAllowance),
       incomeTax: n(editing.incomeTax), providentFund: n(editing.providentFund),
       pfPercent: editing.pfPercent === null || editing.pfPercent === undefined ? '' : String(editing.pfPercent),
@@ -118,6 +125,8 @@ export function EmployeeModal({ cid, editing, onClose, onDone }: any) {
   const save = async () => {
     if (!form.name.trim())    { toast('Employee name is required.', 'err'); return; }
     if (!form.empCode.trim()) { toast('Employee ID is required.', 'err'); return; }
+    const aadhaar = form.aadhaarNo.replace(/\D/g, '');
+    if (aadhaar && aadhaar.length !== 12) { toast('Aadhaar number must be 12 digits.', 'err'); return; }
     setSaving(true);
     try {
       if (editing) await payrollApi.updateEmployee(cid, editing.employeeId, form);
@@ -140,6 +149,10 @@ export function EmployeeModal({ cid, editing, onClose, onDone }: any) {
           <Input label="Full Name *" value={form.name} placeholder="Zeal Chhasatiya" onChange={e => set('name', e.target.value)} />
           <Sel label="Gender" value={form.gender} onChange={e => set('gender', e.target.value)} options={GENDERS.map(g => ({ value: g, label: g }))} />
           <Input label="PAN No." value={form.panNo} placeholder="BVVPC7479L" onChange={e => set('panNo', e.target.value.toUpperCase())} />
+          <Input label="Date of Birth" type="date" value={form.dateOfBirth} onChange={e => set('dateOfBirth', e.target.value)} />
+          <Input label="Aadhaar No." value={form.aadhaarNo} placeholder="1234 5678 9012" inputMode="numeric"
+            onChange={e => set('aadhaarNo', fmtAadhaar(e.target.value))} />
+          <Input label="Passport No." value={form.passportNo} placeholder="Optional" onChange={e => set('passportNo', e.target.value.toUpperCase())} />
           <Input label="UAN No. (PF)" value={form.uanNo} placeholder="Optional" onChange={e => set('uanNo', e.target.value)} />
           <Sel label="Status" value={form.status} onChange={e => set('status', e.target.value)}
             options={[{ value: 'ACTIVE', label: 'Active' }, { value: 'INACTIVE', label: 'Inactive' }]} />
@@ -545,6 +558,162 @@ export function PayslipViewModal({ cid, slip, onClose }: any) {
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-2)', fontSize: 13 }}>Preview unavailable.</div>
         )}
       </div>
+    </Modal>
+  );
+}
+
+// ─── Employee KYC documents ───────────────────────────────────
+const DOC_SLOTS = [
+  { type: 'AADHAAR',  label: 'Aadhaar Card',         hint: 'Front & back — PDF or image', accept: 'application/pdf,image/jpeg,image/png,image/webp', multi: true },
+  { type: 'PAN',      label: 'PAN Card',             hint: 'PDF or image',                accept: 'application/pdf,image/jpeg,image/png,image/webp', multi: true },
+  { type: 'PASSPORT', label: 'Passport',             hint: 'Photo & address pages',       accept: 'application/pdf,image/jpeg,image/png,image/webp', multi: true },
+  { type: 'PHOTO',    label: 'Passport-size Photo',  hint: 'JPG / PNG / WEBP — replaces the current one', accept: 'image/jpeg,image/png,image/webp', multi: false },
+];
+const DOC_MAX = 5 * 1024 * 1024;
+const kb = (n: number) => (n >= 1024 * 1024 ? (n / 1024 / 1024).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
+
+const readAsDataUrl = (f: File) => new Promise<string>((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(String(r.result));
+  r.onerror = () => reject(new Error('Could not read the file.'));
+  r.readAsDataURL(f);
+});
+
+async function fetchDocBlob(cid: string, empId: string, docId: string) {
+  const r = await fetch(payrollApi.docFileUrl(cid, empId, docId), { headers: { Authorization: `Bearer ${tok()}` } });
+  if (!r.ok) throw new Error(`Could not load the file (${r.status}).`);
+  return r.blob();
+}
+
+export function EmployeeDocsModal({ cid, employee, onClose, onChanged }: any) {
+  const [docs, setDocs] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState<string>('');           // docType being uploaded / docId being deleted
+  const [photoUrl, setPhotoUrl] = useState('');
+  const { toast, ToastContainer } = useToast();
+  const inputs = useRef<Record<string, HTMLInputElement | null>>({});
+  const empId = employee.employeeId;
+
+  const load = () => payrollApi.listDocs(cid, empId)
+    .then((d: any) => setDocs(d || []))
+    .catch((e: any) => toast(e.message, 'err'))
+    .finally(() => setLoading(false));
+  useEffect(() => { load(); }, [cid, empId]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Thumbnail of the current passport photo
+  const photo = docs.find(d => d.docType === 'PHOTO');
+  useEffect(() => {
+    if (!photo) { setPhotoUrl(''); return; }
+    let url = '', cancelled = false;
+    fetchDocBlob(cid, empId, photo.documentId)
+      .then(b => { if (!cancelled) { url = URL.createObjectURL(b); setPhotoUrl(url); } })
+      .catch(() => {});
+    return () => { cancelled = true; if (url) URL.revokeObjectURL(url); };
+  }, [cid, empId, photo?.documentId]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  const upload = async (type: string, files: FileList | null) => {
+    if (!files || !files.length) return;
+    setBusy(type);
+    let ok = 0;
+    try {
+      for (const f of Array.from(files)) {
+        if (f.size > DOC_MAX) { toast(`${f.name} is larger than 5 MB.`, 'err'); continue; }
+        try {
+          const data = await readAsDataUrl(f);
+          await payrollApi.uploadDoc(cid, empId, { docType: type, fileName: f.name, mimeType: f.type, data });
+          ok++;
+        } catch (e: any) { toast(`${f.name}: ${e.message}`, 'err'); }
+      }
+      if (ok) { toast(ok === 1 ? 'Document uploaded.' : `${ok} documents uploaded.`); await load(); onChanged?.(); }
+    } finally {
+      setBusy('');
+      if (inputs.current[type]) inputs.current[type]!.value = '';
+    }
+  };
+
+  const open = async (d: any) => {
+    // Open the tab synchronously so popup blockers allow it, then point it at the file
+    const w = window.open('', '_blank');
+    try {
+      const url = URL.createObjectURL(await fetchDocBlob(cid, empId, d.documentId));
+      if (w) w.location.href = url; else window.location.href = url;
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (e: any) { w?.close(); toast(e.message, 'err'); }
+  };
+
+  const download = async (d: any) => {
+    try {
+      const url = URL.createObjectURL(await fetchDocBlob(cid, empId, d.documentId));
+      const a = document.createElement('a');
+      a.href = url; a.download = d.fileName; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (e: any) { toast(e.message, 'err'); }
+  };
+
+  const remove = async (d: any) => {
+    if (!confirm(`Delete ${d.fileName}?`)) return;
+    setBusy(d.documentId);
+    try { await payrollApi.removeDoc(cid, empId, d.documentId); toast('Document deleted.'); await load(); onChanged?.(); }
+    catch (e: any) { toast(e.message, 'err'); }
+    finally { setBusy(''); }
+  };
+
+  const linkBtn: React.CSSProperties = { padding: '3px 8px', fontSize: 11 };
+
+  return (
+    <Modal open onClose={onClose} size="lg" title={`Documents · ${employee.name}`}
+      footer={<Btn variant="secondary" size="sm" onClick={onClose}>Close</Btn>}>
+      <div className="flex flex-col gap-3">
+        <div style={{ display: 'flex', gap: 14, alignItems: 'center', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 12, padding: '10px 14px' }}>
+          <div style={{ width: 64, height: 80, borderRadius: 8, overflow: 'hidden', background: 'var(--surface)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 26, color: 'var(--text-3)', flexShrink: 0 }}>
+            {photoUrl ? <img src={photoUrl} alt="Passport photo" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : '👤'}
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--text-2)', display: 'grid', gridTemplateColumns: 'auto auto', columnGap: 12, rowGap: 2 }}>
+            <span style={{ color: 'var(--text-3)' }}>Employee ID</span><span style={{ fontFamily: 'monospace' }}>{employee.empCode}</span>
+            <span style={{ color: 'var(--text-3)' }}>Date of Birth</span><span>{dateStr(employee.dateOfBirth)}</span>
+            <span style={{ color: 'var(--text-3)' }}>Aadhaar</span><span style={{ fontFamily: 'monospace' }}>{employee.aadhaarNo ? fmtAadhaar(employee.aadhaarNo) : '—'}</span>
+            <span style={{ color: 'var(--text-3)' }}>PAN</span><span style={{ fontFamily: 'monospace' }}>{employee.panNo || '—'}</span>
+            <span style={{ color: 'var(--text-3)' }}>Passport</span><span style={{ fontFamily: 'monospace' }}>{employee.passportNo || '—'}</span>
+          </div>
+        </div>
+
+        {loading ? <div style={{ fontSize: 12.5, color: 'var(--text-3)', padding: 8 }}>Loading documents…</div> : DOC_SLOTS.map(slot => {
+          const list = docs.filter(d => d.docType === slot.type);
+          return (
+            <div key={slot.type} style={{ border: '1px solid var(--border)', borderRadius: 12, padding: '10px 14px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 13, color: 'var(--text)' }}>
+                    {slot.label} {list.length > 0 && <span style={{ color: 'var(--success-ink)', fontSize: 11.5 }}>✓</span>}
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--text-3)' }}>{slot.hint} · max 5 MB</div>
+                </div>
+                <input type="file" hidden accept={slot.accept} multiple={slot.multi}
+                  ref={el => { inputs.current[slot.type] = el; }}
+                  onChange={e => upload(slot.type, e.target.files)} />
+                <Btn size="sm" variant="secondary" loading={busy === slot.type} onClick={() => inputs.current[slot.type]?.click()}>
+                  {slot.type === 'PHOTO' && list.length ? 'Replace' : '⬆ Upload'}
+                </Btn>
+              </div>
+              {list.length > 0 && (
+                <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  {list.map(d => (
+                    <div key={d.documentId} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, background: 'var(--surface-2)', borderRadius: 8, padding: '5px 8px' }}>
+                      <span>{d.mimeType === 'application/pdf' ? '📄' : '🖼️'}</span>
+                      <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--text)' }} title={d.fileName}>{d.fileName}</span>
+                      <span style={{ color: 'var(--text-3)', fontSize: 11 }}>{kb(d.size)} · {dateStr(d.uploadedAt)}</span>
+                      <Btn size="sm" variant="ghost" style={linkBtn} onClick={() => open(d)}>View</Btn>
+                      <Btn size="sm" variant="ghost" style={linkBtn} onClick={() => download(d)}>Download</Btn>
+                      <Btn size="sm" variant="danger" style={linkBtn} loading={busy === d.documentId} onClick={() => remove(d)}>Delete</Btn>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <ToastContainer />
     </Modal>
   );
 }

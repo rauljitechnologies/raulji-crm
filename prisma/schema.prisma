@@ -136,6 +136,18 @@ model Lead {
   priority       String          @default("MEDIUM")
   country        String?
   service        String?
+  leadSource     String?         @map("lead_source")
+  utmSource      String?         @map("utm_source")
+  utmMedium      String?         @map("utm_medium")
+  utmCampaign    String?         @map("utm_campaign")
+  utmTerm        String?         @map("utm_term")
+  utmContent     String?         @map("utm_content")
+  gclid          String?
+  gaClientId     String?         @map("ga_client_id")
+  gaSessionId    String?         @map("ga_session_id")
+  gaSessionNumber String?        @map("ga_session_number")
+  pageUrl        String?         @map("page_url")
+  pageName       String?         @map("page_name")
   activities     Activity[]
   campaignLeads  CampaignLead[]
   communications Communication[]
@@ -148,6 +160,7 @@ model Lead {
   @@unique([companyId, email])
   @@index([companyId, status])
   @@index([companyId, source])
+  @@index([companyId, utmCampaign])
   @@map("leads")
 }
 
@@ -740,6 +753,9 @@ model Employee {
   email           String?
   phone           String?
   panNo           String?   @map("pan_no")
+  dateOfBirth     DateTime? @map("date_of_birth")
+  aadhaarNo       String?   @map("aadhaar_no")           // 12 digits, stored without spaces
+  passportNo      String?   @map("passport_no")
   uanNo           String?   @map("uan_no")               // PF universal account number
   dateOfJoining   DateTime? @map("date_of_joining")
   dateOfLeaving   DateTime? @map("date_of_leaving")
@@ -762,10 +778,29 @@ model Employee {
   updatedAt       DateTime  @updatedAt @map("updated_at")
   company         Company   @relation(fields: [companyId], references: [companyId])
   payslips        Payslip[]
+  documents       EmployeeDocument[]
 
   @@unique([companyId, empCode])
   @@index([companyId, status])
   @@map("employees")
+}
+
+// KYC documents for an employee (Aadhaar, PAN, passport, photo). The file
+// bytes live in the row so they ride along with the regular DB backups.
+model EmployeeDocument {
+  documentId String   @id @default(cuid()) @map("document_id")
+  employeeId String   @map("employee_id")
+  companyId  String   @map("company_id")
+  docType    String   @map("doc_type")                    // AADHAAR / PAN / PASSPORT / PHOTO
+  fileName   String   @map("file_name")
+  mimeType   String   @map("mime_type")
+  size       Int
+  data       Bytes
+  uploadedAt DateTime @default(now()) @map("uploaded_at")
+  employee   Employee @relation(fields: [employeeId], references: [employeeId], onDelete: Cascade)
+
+  @@index([employeeId, docType])
+  @@map("employee_documents")
 }
 
 // A payslip snapshots the employee details AND the amounts at the moment it

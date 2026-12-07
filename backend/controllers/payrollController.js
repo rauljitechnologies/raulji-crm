@@ -84,7 +84,10 @@ exports.listEmployees = async (req, res) => {
         { email:       { contains: String(q), mode: 'insensitive' } },
       ];
     }
-    const employees = await prisma.employee.findMany({ where, orderBy: { empCode: 'asc' } });
+    const employees = await prisma.employee.findMany({
+      where, orderBy: { empCode: 'asc' },
+      include: { _count: { select: { documents: true } } },
+    });
     const active = employees.filter(e => e.status === 'ACTIVE');
     return res.json({
       success: true,
@@ -125,6 +128,9 @@ function employeePayload(b) {
 
   if (b.name !== undefined) data.name = str(b.name);
   ['designation', 'department', 'email', 'phone', 'panNo', 'uanNo', 'bankName', 'accountNumber', 'ifsc', 'notes'].forEach(setStr);
+  if (b.aadhaarNo  !== undefined) data.aadhaarNo  = str(String(b.aadhaarNo ?? '').replace(/\D/g, ''));
+  if (b.passportNo !== undefined) data.passportNo = str(String(b.passportNo ?? '').replace(/\s/g, '').toUpperCase());
+  if (b.dateOfBirth !== undefined) data.dateOfBirth = b.dateOfBirth ? new Date(b.dateOfBirth) : null;
   ['basic', 'hra', 'otherAllowance', 'incomeTax', 'providentFund', 'professionalTax', 'otherDeduction'].forEach(setNum);
 
   if (b.empCode !== undefined) data.empCode = str(b.empCode);
@@ -136,10 +142,20 @@ function employeePayload(b) {
   return data;
 }
 
+// Returns an error message for malformed ID numbers, or null when fine.
+function idNumberError(data) {
+  if (data.aadhaarNo && !/^\d{12}$/.test(data.aadhaarNo)) return 'Aadhaar number must be 12 digits.';
+  if (data.passportNo && !/^[A-Z0-9]{6,12}$/.test(data.passportNo)) return 'Passport number should be 6–12 letters/digits.';
+  if (data.dateOfBirth && isNaN(data.dateOfBirth.getTime())) return 'Date of birth is not a valid date.';
+  return null;
+}
+
 exports.createEmployee = async (req, res) => {
   try {
     const { companyId } = req.params;
     const data = employeePayload(req.body);
+    const idErr = idNumberError(data);
+    if (idErr) return res.status(400).json({ success: false, error: { message: idErr } });
     if (!data.name)    return res.status(400).json({ success: false, error: { message: 'Employee name is required.' } });
     if (!data.empCode) return res.status(400).json({ success: false, error: { message: 'Employee ID is required.' } });
 
@@ -160,6 +176,8 @@ exports.updateEmployee = async (req, res) => {
     const data = employeePayload(req.body);
     if (data.name    === null) return res.status(400).json({ success: false, error: { message: 'Employee name cannot be blank.' } });
     if (data.empCode === null) return res.status(400).json({ success: false, error: { message: 'Employee ID cannot be blank.' } });
+    const idErr = idNumberError(data);
+    if (idErr) return res.status(400).json({ success: false, error: { message: idErr } });
 
     if (data.empCode) {
       const dupe = await prisma.employee.findFirst({ where: { companyId, empCode: data.empCode, NOT: { employeeId: id } } });
@@ -185,6 +203,92 @@ exports.deleteEmployee = async (req, res) => {
     }
     await prisma.employee.delete({ where: { employeeId: id } });
     return res.json({ success: true, message: 'Employee deleted.', data: { deactivated: false } });
+  } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
+};
+
+// ── EMPLOYEE DOCUMENTS (Aadhaar / PAN / passport / photo) ─────
+const DOC_TYPES   = ['AADHAAR', 'PAN', 'PASSPORT', 'PHOTO'];
+const DOC_MIMES   = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
+const PHOTO_MIMES = ['image/jpeg', 'image/png', 'image/webp'];
+const DOC_MAX_BYTES = 5 * 1024 * 1024;
+const docMeta = { documentId: true, employeeId: true, docType: true, fileName: true, mimeType: true, size: true, uploadedAt: true };
+
+// Check the file really is what its declared type says (first bytes).
+function sniffOk(buf, mime) {
+  if (mime === 'application/pdf') return buf.slice(0, 5).toString('latin1') === '%PDF-';
+  if (mime === 'image/jpeg')      return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  if (mime === 'image/png')       return buf.slice(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  if (mime === 'image/webp')      return buf.slice(0, 4).toString('latin1') === 'RIFF' && buf.slice(8, 12).toString('latin1') === 'WEBP';
+  return false;
+}
+
+async function findEmployee(companyId, id) {
+  return prisma.employee.findFirst({ where: { employeeId: id, companyId }, select: { employeeId: true } });
+}
+
+exports.listEmployeeDocuments = async (req, res) => {
+  try {
+    const { companyId, id } = req.params;
+    if (!(await findEmployee(companyId, id))) return res.status(404).json({ success: false, error: { message: 'Employee not found.' } });
+    const docs = await prisma.employeeDocument.findMany({ where: { employeeId: id, companyId }, select: docMeta, orderBy: { uploadedAt: 'asc' } });
+    return res.json({ success: true, data: docs });
+  } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
+};
+
+// Body: { docType, fileName, mimeType, data: <base64 or data: URL> }
+exports.uploadEmployeeDocument = async (req, res) => {
+  try {
+    const { companyId, id } = req.params;
+    const bad = (m) => res.status(400).json({ success: false, error: { message: m } });
+    if (!(await findEmployee(companyId, id))) return res.status(404).json({ success: false, error: { message: 'Employee not found.' } });
+
+    const docType  = String(req.body?.docType || '').toUpperCase();
+    const mimeType = String(req.body?.mimeType || '').toLowerCase();
+    const fileName = (str(req.body?.fileName) || 'document').replace(/[\\/\r\n"]/g, '_').slice(0, 200);
+    if (!DOC_TYPES.includes(docType)) return bad('Unknown document type.');
+    if (!(docType === 'PHOTO' ? PHOTO_MIMES : DOC_MIMES).includes(mimeType))
+      return bad(docType === 'PHOTO' ? 'Photo must be a JPG, PNG or WEBP image.' : 'File must be a PDF, JPG, PNG or WEBP.');
+
+    const b64 = String(req.body?.data || '').replace(/^data:[^;]+;base64,/, '');
+    if (!b64 || !/^[A-Za-z0-9+/=\s]+$/.test(b64)) return bad('File data is missing or not valid base64.');
+    const buf = Buffer.from(b64, 'base64');
+    if (!buf.length) return bad('File is empty.');
+    if (buf.length > DOC_MAX_BYTES) return bad('File is larger than 5 MB.');
+    if (!sniffOk(buf, mimeType)) return bad('File contents do not match its type.');
+
+    // Only one passport-size photo per employee: a new one replaces the old.
+    const doc = await prisma.$transaction(async (tx) => {
+      if (docType === 'PHOTO') await tx.employeeDocument.deleteMany({ where: { employeeId: id, companyId, docType } });
+      return tx.employeeDocument.create({
+        data: { employeeId: id, companyId, docType, fileName, mimeType, size: buf.length, data: buf },
+        select: docMeta,
+      });
+    });
+    return res.status(201).json({ success: true, data: doc });
+  } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
+};
+
+exports.getEmployeeDocumentFile = async (req, res) => {
+  try {
+    const { companyId, id, docId } = req.params;
+    const doc = await prisma.employeeDocument.findFirst({ where: { documentId: docId, employeeId: id, companyId } });
+    if (!doc) return res.status(404).json({ success: false, error: { message: 'Document not found.' } });
+    res.setHeader('Content-Type', doc.mimeType);
+    res.setHeader('Content-Length', doc.size);
+    const ascii = doc.fileName.replace(/[^\x20-\x7e]/g, '_');
+    res.setHeader('Content-Disposition', `inline; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(doc.fileName)}`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.end(Buffer.from(doc.data));
+  } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
+};
+
+exports.deleteEmployeeDocument = async (req, res) => {
+  try {
+    const { companyId, id, docId } = req.params;
+    const r = await prisma.employeeDocument.deleteMany({ where: { documentId: docId, employeeId: id, companyId } });
+    if (!r.count) return res.status(404).json({ success: false, error: { message: 'Document not found.' } });
+    return res.json({ success: true, message: 'Document deleted.' });
   } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
 };
 

@@ -173,6 +173,31 @@ export default function ApiDocsPage() {
   }'`;
 
   const jsExample = `// Paste this in your website's contact form JS
+
+// Campaign + GA4 tracking, read straight off the page.
+// Persist the UTM/GCLID values in a cookie on landing if your form sits on a
+// different page from the ad click.
+function tracking() {
+  const q = new URLSearchParams(location.search);
+  const cookie = (re) => (document.cookie.match(re) || [])[1] || "";
+  const ga = cookie(/_ga=GA\\d\\.\\d\\.(\\d+\\.\\d+)/);        // GA4 client ID
+  const sess = (document.cookie.match(/_ga_[A-Z0-9]+=GS\\d\\.\\d\\.(\\d+)\\.(\\d+)/) || []);
+  return {
+    lead_source:       "website",
+    utm_source:        q.get("utm_source")   || "",
+    utm_medium:        q.get("utm_medium")   || "",
+    utm_campaign:      q.get("utm_campaign") || "",
+    utm_term:          q.get("utm_term")     || "",
+    utm_content:       q.get("utm_content")  || "",
+    gclid:             q.get("gclid")        || "",
+    ga_client_id:      ga,
+    ga_session_id:     sess[1] || "",
+    ga_session_number: sess[2] || "",
+    page_url:          location.href,
+    page_name:         document.title,
+  };
+}
+
 async function submitLead(formData) {
   const res = await fetch("${BASE_URL}/public/leads", {
     method: "POST",
@@ -187,6 +212,7 @@ async function submitLead(formData) {
       city:         formData.city,          // optional
       source:       "WEBSITE_FORM",         // optional, default: WEBSITE_FORM
       notes:        formData.message,       // optional
+      ...tracking(),                        // utm_*, gclid, GA ids, page url/name
       customFields: {                       // optional — any extra data
         service:  formData.service,
         budget:   formData.budget,
@@ -587,6 +613,18 @@ const leads = await leadsRes.json();`;
                           { f: 'source',       t: 'string',  r: false, n: 'Default: WEBSITE_FORM' },
                           { f: 'notes',        t: 'string',  r: false, n: 'Message / comments' },
                           { f: 'message',      t: 'string',  r: false, n: 'Also logged as an activity' },
+                          { f: 'lead_source',  t: 'string',  r: false, n: 'Your own campaign / form label' },
+                          { f: 'utm_source',   t: 'string',  r: false, n: 'e.g. google, facebook' },
+                          { f: 'utm_medium',   t: 'string',  r: false, n: 'e.g. cpc, organic, email' },
+                          { f: 'utm_campaign', t: 'string',  r: false, n: 'Campaign name' },
+                          { f: 'utm_term',     t: 'string',  r: false, n: 'Paid keyword' },
+                          { f: 'utm_content',  t: 'string',  r: false, n: 'Ad / creative variant' },
+                          { f: 'gclid',        t: 'string',  r: false, n: 'Google Ads click ID' },
+                          { f: 'ga_client_id', t: 'string',  r: false, n: 'GA4 client ID (_ga cookie)' },
+                          { f: 'ga_session_id',     t: 'string', r: false, n: 'GA4 session ID (_ga_<ID> cookie)' },
+                          { f: 'ga_session_number', t: 'string', r: false, n: 'GA4 session count for this visitor' },
+                          { f: 'page_url',     t: 'string',  r: false, n: 'URL the lead was generated on' },
+                          { f: 'page_name',    t: 'string',  r: false, n: 'Page / form title' },
                           { f: 'customFields', t: 'object',  r: false, n: 'Any extra key-value data' },
                         ].map(row => (
                           <tr key={row.f} className="border-t border-slate-100">
@@ -733,6 +771,13 @@ const leads = await leadsRes.json();`;
                     { name:'city',         type:'string', required:false, desc:'City' },
                     { name:'source',       type:'string', required:false, desc:'Lead source (default: WEBSITE_FORM)' },
                     { name:'notes',        type:'string', required:false, desc:'Message / notes' },
+                    { name:'message',      type:'string', required:false, desc:'Enquiry message' },
+                    { name:'lead_source',  type:'string', required:false, desc:'Campaign / form label' },
+                    { name:'utm_source',   type:'string', required:false, desc:'utm_source (also: medium, campaign, term, content)' },
+                    { name:'gclid',        type:'string', required:false, desc:'Google Ads click ID' },
+                    { name:'ga_client_id', type:'string', required:false, desc:'GA4 client ID (also: ga_session_id, ga_session_number)' },
+                    { name:'page_url',     type:'string', required:false, desc:'URL the lead was generated on' },
+                    { name:'page_name',    type:'string', required:false, desc:'Page / form title' },
                     { name:'customFields', type:'object', required:false, desc:'Any extra data as key-value pairs' },
                   ]}
                 />

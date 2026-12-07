@@ -174,7 +174,11 @@ exports.updateInvoice = async (req, res) => {
     if (b.paymentTerms  !== undefined) updateData.paymentTerms  = b.paymentTerms;
     if (b.notes         !== undefined) updateData.notes         = b.notes;
     if (b.status        !== undefined) updateData.status        = b.status;
-    if (b.bankDetails   !== undefined) updateData.bankDetails   = b.bankDetails;
+    if (b.bankDetails   !== undefined) {
+      // An all-blank bank object would mask the company's bank details on the PDF
+      const bd = b.bankDetails;
+      updateData.bankDetails = bd && Object.values(bd).some(v => String(v || '').trim()) ? bd : null;
+    }
     // invoiceNumber can only be changed by SUPER_ADMIN
     if (b.invoiceNumber !== undefined && req.user?.role === 'SUPER_ADMIN') {
       const trimmed = b.invoiceNumber.trim();
