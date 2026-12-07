@@ -136,6 +136,18 @@ model Lead {
   priority       String          @default("MEDIUM")
   country        String?
   service        String?
+  leadSource     String?         @map("lead_source")
+  utmSource      String?         @map("utm_source")
+  utmMedium      String?         @map("utm_medium")
+  utmCampaign    String?         @map("utm_campaign")
+  utmTerm        String?         @map("utm_term")
+  utmContent     String?         @map("utm_content")
+  gclid          String?
+  gaClientId     String?         @map("ga_client_id")
+  gaSessionId    String?         @map("ga_session_id")
+  gaSessionNumber String?        @map("ga_session_number")
+  pageUrl        String?         @map("page_url")
+  pageName       String?         @map("page_name")
   activities     Activity[]
   campaignLeads  CampaignLead[]
   communications Communication[]
@@ -148,6 +160,7 @@ model Lead {
   @@unique([companyId, email])
   @@index([companyId, status])
   @@index([companyId, source])
+  @@index([companyId, utmCampaign])
   @@map("leads")
 }
 
