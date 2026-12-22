@@ -105,7 +105,7 @@ exports.createInvoice = async (req, res) => {
     const { companyId } = req.params;
     const {
       leadId, clientName, clientEmail, clientPhone,
-      clientGst, clientAddress, invoiceDate, dueDate,
+      clientGst, clientPan, clientAddress, invoiceDate, dueDate,
       currency = 'INR', items = [],
       paymentTerms = 'Net 30', bankDetails, notes
     } = req.body;
@@ -121,6 +121,7 @@ exports.createInvoice = async (req, res) => {
         clientEmail:    clientEmail   || null,
         clientPhone:    clientPhone   || null,
         clientGst:      clientGst     || null,
+        clientPan:      clientPan ? String(clientPan).trim().toUpperCase() : null,
         clientAddress:  clientAddress || null,
         invoiceDate:    invoiceDate   ? new Date(invoiceDate) : new Date(),
         invoiceDate:    invoiceDate   ? new Date(invoiceDate) : new Date(),
@@ -168,6 +169,7 @@ exports.updateInvoice = async (req, res) => {
     if (b.clientEmail   !== undefined) updateData.clientEmail   = b.clientEmail;
     if (b.clientPhone   !== undefined) updateData.clientPhone   = b.clientPhone;
     if (b.clientGst     !== undefined) updateData.clientGst     = b.clientGst;
+    if (b.clientPan     !== undefined) updateData.clientPan     = b.clientPan ? String(b.clientPan).trim().toUpperCase() : null;
     if (b.clientAddress !== undefined) updateData.clientAddress = b.clientAddress;
     if (b.invoiceDate   !== undefined) updateData.invoiceDate   = new Date(b.invoiceDate);
     if (b.dueDate       !== undefined) updateData.dueDate       = new Date(b.dueDate);

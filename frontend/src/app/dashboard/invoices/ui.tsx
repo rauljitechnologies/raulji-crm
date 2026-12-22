@@ -542,6 +542,7 @@ export function EditModal({ inv, cid, onClose, onDone, isSuperAdmin }: any) {
     clientEmail:  inv.clientEmail  || '',
     clientPhone:  inv.clientPhone  || '',
     clientGst:    inv.clientGst    || '',
+    clientPan:    inv.clientPan    || '',
     clientAddress:inv.clientAddress|| '',
     invoiceDate:  inv.invoiceDate  ? new Date(inv.invoiceDate).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10),
     dueDate:      inv.dueDate      ? new Date(inv.dueDate).toISOString().slice(0, 10) : '',
@@ -648,6 +649,7 @@ export function EditModal({ inv, cid, onClose, onDone, isSuperAdmin }: any) {
               <Input label="Client Email"     value={f.clientEmail}   onChange={e => setF(p => ({ ...p, clientEmail:   e.target.value }))} placeholder="rahul@example.com" />
               <Input label="Client Phone"     value={f.clientPhone}   onChange={e => setF(p => ({ ...p, clientPhone:   e.target.value }))} placeholder="+91 98765 43210" />
               <Input label="Client GSTIN"     value={f.clientGst}     onChange={e => setF(p => ({ ...p, clientGst:     e.target.value }))} placeholder="27AAAA0000A1Z5" />
+              <Input label="Client PAN"       value={f.clientPan}     onChange={e => setF(p => ({ ...p, clientPan:     e.target.value.toUpperCase() }))} placeholder="AAAAA0000A" maxLength={10} />
             </div>
             <div className="mt-3">
               <Input label="Billing Address"  value={f.clientAddress} onChange={e => setF(p => ({ ...p, clientAddress: e.target.value }))} placeholder="123 Park, Mumbai MH 400001" />

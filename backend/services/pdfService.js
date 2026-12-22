@@ -37,6 +37,10 @@ function buildHtml(data, type, opts = {}) {
   const co          = data.company    || {};
   const addr        = co.address      || {};
   const udyamNumber = (co.settings?.udyamNumber || '').trim();
+  // Seller PAN: explicit setting, else derived from a valid GSTIN (chars 3–12 are the PAN)
+  const panFromGst  = g => (g && /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]{3}$/i.test(g.trim())) ? g.trim().slice(2, 12).toUpperCase() : '';
+  const coPan       = (co.settings?.panNumber || '').trim().toUpperCase() || panFromGst(co.gst);
+  const clientPan   = (data.clientPan || '').trim().toUpperCase() || panFromGst(data.clientGst);
   // Per-field fallback: an invoice snapshot with blank fields (e.g. saved from the edit
   // modal) must not hide the company's current bank details.
   const snapBank = (isInv && data.bankDetails) || {};
@@ -292,6 +296,7 @@ function buildHtml(data, type, opts = {}) {
       <table cellpadding="0" cellspacing="0" style="margin-top:12px">
         <tr><td style="font-size:17px;font-weight:800;color:#0f172a;padding-bottom:3px">${co.name || ''}</td></tr>
         ${co.gst      ? `<tr><td style="font-size:11px;color:#64748b;padding-bottom:2px">GSTIN: <b>${co.gst}</b>${coStateName ? ' <span style="color:#3199d4">(' + coStateName + ')</span>' : ''}</td></tr>` : ''}
+        ${coPan       ? `<tr><td style="font-size:11px;color:#64748b;padding-bottom:2px">PAN: <b>${coPan}</b></td></tr>` : ''}
         ${udyamNumber ? `<tr><td style="font-size:11px;color:#64748b;padding-bottom:2px">Udyam Reg: <b style="color:#16a34a">${udyamNumber}</b></td></tr>` : ''}
         ${coAddrLine  ? `<tr><td style="font-size:11px;color:#64748b;padding-bottom:2px;max-width:220px">${coAddrLine}</td></tr>` : ''}
         ${co.phone   ? `<tr><td style="font-size:11px;color:#64748b;padding-bottom:2px">Tel: ${co.phone}</td></tr>` : ''}
@@ -339,6 +344,7 @@ function buildHtml(data, type, opts = {}) {
       <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:#94a3b8;margin-bottom:10px">BILL TO</div>
       <div style="font-size:15px;font-weight:800;color:#0f172a;margin-bottom:4px">${data.clientName || ''}</div>
       ${data.clientGst     ? `<div style="font-size:11px;color:#64748b;margin-bottom:3px">GSTIN: <b>${data.clientGst}</b>${clientStateName ? ' <span style="color:#64748b">(' + clientStateName + ')</span>' : ''}</div>` : ''}
+      ${clientPan          ? `<div style="font-size:11px;color:#64748b;margin-bottom:3px">PAN: <b>${clientPan}</b></div>` : ''}
       ${data.clientAddress ? `<div style="font-size:12px;color:#475569;margin-bottom:4px;line-height:1.5">${data.clientAddress}</div>` : ''}
       ${data.clientEmail   ? `<div style="font-size:12px;color:#3199d4;margin-bottom:2px">${data.clientEmail}</div>` : ''}
       ${data.clientPhone   ? `<div style="font-size:12px;color:#475569">${data.clientPhone}</div>` : ''}
@@ -349,6 +355,7 @@ function buildHtml(data, type, opts = {}) {
       <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:#3199d4;margin-bottom:10px">FROM</div>
       <div style="font-size:14px;font-weight:800;color:#0f172a;margin-bottom:4px">${co.name || ''}</div>
       ${co.gst      ? `<div style="font-size:11px;color:#64748b;margin-bottom:3px">GSTIN: ${co.gst}</div>` : ''}
+      ${coPan       ? `<div style="font-size:11px;color:#64748b;margin-bottom:3px">PAN: ${coPan}</div>` : ''}
       ${udyamNumber ? `<div style="font-size:11px;color:#16a34a;font-weight:600;margin-bottom:3px">Udyam: ${udyamNumber}</div>` : ''}
       ${co.phone    ? `<div style="font-size:11px;color:#64748b;margin-bottom:2px">${co.phone}</div>` : ''}
       ${co.email  ? `<div style="font-size:11px;color:#3199d4;margin-bottom:2px">${co.email}</div>` : ''}

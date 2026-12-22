@@ -245,6 +245,7 @@ model Invoice {
   clientEmail   String?   @map("client_email")
   clientPhone   String?   @map("client_phone")
   clientGst     String?   @map("client_gst")
+  clientPan     String?   @map("client_pan")
   clientAddress String?   @map("client_address")
   dueDate       DateTime  @map("due_date")
   currency      String    @default("INR")

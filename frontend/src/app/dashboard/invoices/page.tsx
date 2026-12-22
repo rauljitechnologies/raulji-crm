@@ -432,7 +432,7 @@ function AnalyticsView({ allInvoices, companies, cid }: { allInvoices: any[]; co
 // ─── Create invoice form ──────────────────────────────────────
 function emptyForm() {
   return {
-    clientName: '', clientEmail: '', clientPhone: '', clientGst: '', clientAddress: '',
+    clientName: '', clientEmail: '', clientPhone: '', clientGst: '', clientPan: '', clientAddress: '',
     invoiceDate: new Date().toISOString().slice(0, 10),
     dueDate: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
     paymentTerms: 'Net 30', notes: '',
@@ -703,6 +703,7 @@ export default function InvoicesPage() {
       clientEmail:   c.email   || '',
       clientPhone:   c.phone   || '',
       clientGst:     c.gst     || '',
+      clientPan:     c.pan     || '',
       clientAddress: addr || c.address || '',
     }));
     setClientSearch(c.name || '');
@@ -1417,6 +1418,7 @@ export default function InvoicesPage() {
             <div className="grid grid-cols-2 gap-3">
               <Input label="Client Name *"    value={form.clientName}    onChange={e => setForm(f => ({ ...f, clientName:    e.target.value }))} placeholder="Rahul Sharma / Ariya Corp" />
               <Input label="Client GSTIN"     value={form.clientGst}     onChange={e => setForm(f => ({ ...f, clientGst:     e.target.value }))} placeholder="27AAAA0000A1Z5" />
+              <Input label="Client PAN"       value={form.clientPan}     onChange={e => setForm(f => ({ ...f, clientPan:     e.target.value.toUpperCase() }))} placeholder="AAAAA0000A" maxLength={10} />
               <Input label="Client Email"     value={form.clientEmail}   onChange={e => setForm(f => ({ ...f, clientEmail:   e.target.value }))} placeholder="client@example.com" />
               <Input label="Client Phone"     value={form.clientPhone}   onChange={e => setForm(f => ({ ...f, clientPhone:   e.target.value }))} placeholder="+91 98765 43210" />
             </div>
