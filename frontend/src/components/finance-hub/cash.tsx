@@ -7,10 +7,10 @@ import { Card, Note, Rows, Table, amount, date, money, short, useHub } from '@/c
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const add0 = (rows: any[], f: (x: any) => number) => r2(rows.reduce((a, x) => a + (f(x) || 0), 0));
 
-export function Cash({ companies, members, company, to }: { companies: any[]; members: any[]; company: any; to: string }) {
+// All of it worked out in one place, for the card below and for the graphs
+export function useMoney(companies: any[], members: any[], company: any) {
   const h = useHub(), list = companies.filter((c) => c.startDate), both = list.length > 1;
   const add = (f: (c: any) => number) => list.reduce((a, c) => a + Math.round((f(c) || 0) * 100), 0) / 100, moved = (k: string) => add((c) => c.cash?.[k]);
-  if (!list.length) return null;
 
   // GST credit of one company cannot pay the GST of another
   const bank = add((c) => c.now.bank), gst = add((c) => Math.max(0, c.now.gstDue)), bills = add((c) => c.now.payable), owed = add((c) => c.now.reimbursements), hold = add((c) => c.now.reserve);
@@ -18,7 +18,7 @@ export function Cash({ companies, members, company, to }: { companies: any[]; me
 
   // Profit is also one sum, so a loss in one company comes off the profit of the other
   const income = add((c) => c.now.income), spent = add((c) => c.now.expense), profit = r2(income - spent), toShare = add((c) => c.now.distributable);
-  const pct = (c: any, id: string | null) => h.company(c.companyId)?.shares.find((s: any) => (s.memberId || null) === id)?.percent || 0;
+  const pct = (c: any, id: string | null) => h.company(c?.companyId)?.shares.find((s: any) => (s.memberId || null) === id)?.percent || 0;
   const people = members.filter((m) => m.isActive || m.withdrawn || m.earned), same = [null, ...people.map((m) => m.memberId)].every((id) => list.every((c) => pct(c, id) === pct(list[0], id)));
   const part = (id: string | null, waiting: number) => (same ? r2(Math.max(0, toShare) * pct(list[0], id) / 100) : waiting);
   const shares = people.map((m) => { const share = r2(m.earned + part(m.memberId, m.waiting)); return { id: m.memberId, name: m.name, pct: same ? `${pct(list[0], m.memberId)}%` : '', share, taken: m.withdrawn, left: r2(share - m.withdrawn) }; }).filter((m) => m.share || m.taken);
@@ -28,7 +28,12 @@ export function Cash({ companies, members, company, to }: { companies: any[]; me
   const everyone = [...shares, { id: 'company', name: 'Company', pct: same ? `${r2(100 - add0(people, (m) => pct(list[0], m.memberId)))}%` : '', share: own, taken: 0, left: own }];
   const give = everyone.filter((m) => m.left > 0), back = everyone.filter((m) => m.left < 0);
   const inHand = r2(bank - gst - bills - owed);
+  return { h, list, both, moved, bank, gst, bills, owed, hold, free, income, spent, profit, all, out, everyone, give, back, inHand };
+}
 
+export function Cash({ companies, members, company, to }: { companies: any[]; members: any[]; company: any; to: string }) {
+  const { h, list, both, moved, bank, gst, bills, owed, free, income, spent, profit, all, out, everyone, give, back, inHand } = useMoney(companies, members, company);
+  if (!list.length) return null;
   return (
     <Card title="Money in the bank and free to use" sub={`${both ? `${list.map((c) => short(c.name)).join(' and ')} together, as` : 'As'} on ${date(to, true)}`}>
       <div className="fh-grid">
