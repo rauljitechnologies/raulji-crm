@@ -26,6 +26,7 @@ export function Cash({ companies, members, company, to }: { companies: any[]; me
   // Whatever the members do not get is the company's, and so is a loss
   const all = r2(toShare + (company?.earned || 0) + add0(people, (m) => m.earned)), out = add0(people, (m) => m.withdrawn), own = r2(all - add0(shares, (m) => m.share));
   const everyone = [...shares, { id: 'company', name: 'Company', pct: same ? `${r2(100 - add0(people, (m) => pct(list[0], m.memberId)))}%` : '', share: own, taken: 0, left: own }];
+  const give = everyone.filter((m) => m.left > 0), back = everyone.filter((m) => m.left < 0);
   const inHand = r2(bank - gst - bills - owed);
 
   return (
@@ -48,8 +49,9 @@ export function Cash({ companies, members, company, to }: { companies: any[]; me
         <div className="fh-cash">
           <h2>Profit{both && ', both companies together'.replace('both', list.length > 2 ? 'all' : 'both')}</h2>
           <Rows rows={[['Payments received and TDS, without GST', income], ['Expenses', -spent], ['Profit', profit, true]]} />
-          <Table id={(m) => m.id} rows={everyone} foot={['Total', money(all), money(out), money(r2(all - out))]} cols={[['Whose', (m) => <>{m.name}{m.pct && <small>{m.pct} of the profit</small>}</>], ['Share', (m) => amount(m.share), true], ['Already taken', (m) => amount(m.taken), true], ['Left to take', (m) => <>{amount(m.left)}{m.left < 0 && <small>{m.id === 'company' ? 'In loss' : 'Taken more than the share'}</small>}</>, true]]} />
-          <Rows rows={[['Money the company has now, after GST and bills', inHand, true]]} />
+          <Table id={(m) => m.id} rows={everyone} foot={['Total', money(all), money(out)]} cols={[['Whose', (m) => <>{m.name}{m.pct && <small>{m.pct} of the profit</small>}</>], ['Share', (m) => amount(m.share), true], ['Already taken', (m) => amount(m.taken), true]]} />
+          <h2 style={{ marginTop: 20 }}>Still to be given</h2>
+          <Rows rows={[...give.map((m) => [`To give to ${m.id === 'company' ? 'the company' : m.name}`, m.left]), give.length > 1 && ['Total to give', add0(give, (m) => m.left), true], ...back.map((m) => [m.id === 'company' ? 'The company is in loss' : `${m.name} has taken extra, to give back`, m.left]), ['Money there is now, after GST and bills', inHand, true]]} />
         </div>
       </div>
     </Card>

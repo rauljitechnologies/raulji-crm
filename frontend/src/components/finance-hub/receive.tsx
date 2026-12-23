@@ -1,5 +1,5 @@
 'use client';
-// The Receive payment form, on the overview and on Income & invoices
+// The Receive payment form on Income & invoices
 import Link from 'next/link';
 import { useState } from 'react';
 import { hubApi } from '@/lib/api';
@@ -80,12 +80,12 @@ const Blank = () => <fieldset className="fh-form" disabled style={{ opacity: 0.6
 </fieldset>;
 
 // Pick an invoice number, see its bill, then enter what came in
-export function Receive({ all, after, byInvoice }: { all: any[]; after: () => void; byInvoice?: boolean }) {
-  const h = useHub(), [way, setWay] = useState(byInvoice ? 'INVOICE' : 'DIRECT'), [id, setId] = useState(''), live = all.filter((i) => canPick(i, h.company(i.companyId)) || i.posted), due = live.filter((i) => i.posted && i.outstanding > 0), fresh = live.filter((i) => !i.posted), paid = live.filter((i) => i.outstanding <= 0);
+export function Receive({ all, after }: { all: any[]; after: () => void }) {
+  const h = useHub(), [way, setWay] = useState('DIRECT'), [id, setId] = useState(''), live = all.filter((i) => canPick(i, h.company(i.companyId)) || i.posted), due = live.filter((i) => i.posted && i.outstanding > 0), fresh = live.filter((i) => !i.posted), paid = live.filter((i) => i.outstanding <= 0);
   const inv = live.find((i) => i.invoiceId === id), ready = inv && h.company(inv.companyId)?.startDate, name = (i: any) => <option key={i.invoiceId} value={i.invoiceId}>{i.number}, {i.client}</option>;
   if (h.setup.readOnly) return null;
   return (
-    <Card title="Receive payment" sub={way === 'DIRECT' ? 'Choose the company, then enter the amounts' : 'Choose the invoice, then enter the date and the amount that came in'} actions={!byInvoice && <Seg label="Payment is" value={way} onChange={setWay} options={[['DIRECT', DIRECT], ['INVOICE', 'By invoice number']]} />}>
+    <Card title="Receive payment" sub={way === 'DIRECT' ? 'Choose the company, then enter the amounts' : 'Choose the invoice, then enter the date and the amount that came in'} actions={<Seg label="Payment is" value={way} onChange={setWay} options={[['DIRECT', DIRECT], ['INVOICE', 'By invoice number']]} />}>
       {way === 'DIRECT' ? <Direct after={after} /> : <div className="fh-grid">
         <div className="s5 fh-form">
           <label className="fh-field"><span>Invoice number</span><select value={id} onChange={(e) => setId(e.target.value)}><option value="">Choose</option>{!!due.length && <optgroup label="Payment due">{due.map(name)}</optgroup>}{!!fresh.length && <optgroup label="Assigned to Finance, not added yet">{fresh.map(name)}</optgroup>}{!!paid.length && <optgroup label="Paid">{paid.map(name)}</optgroup>}</select></label>

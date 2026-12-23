@@ -556,7 +556,8 @@ test('the Google Sheet copy: Super Admin only, all or nothing, and other tabs st
   // members, company and total: nothing of the profit is lost between them
   const mid = req.find((x) => x.addSheet?.properties.title === 'Members').addSheet.properties.sheetId, rows = write(mid).slice(1).map((x) => x.values.map((v) => v.userEnteredValue?.numberValue ?? v.userEnteredValue?.stringValue)), tot = rows.at(-1), rest = rows.slice(0, -1);
   assert.equal(rest.at(-1)[0], 'Company'); assert.equal(tot[0], 'Total');
-  for (const k of [2, 3, 4]) assert.equal(Math.round(rest.reduce((a, x) => a + x[k], 0) * 100), Math.round(tot[k] * 100));
+  for (const k of [2, 3, 4, 5]) assert.equal(Math.round(rest.reduce((a, x) => a + x[k], 0) * 100), Math.round(tot[k] * 100));
+  for (const x of rows) assert.equal(Math.round((x[4] - x[5]) * 100), Math.round((x[2] - x[3]) * 100));
   assert.equal(val('Company share of the profit'), rest.at(-1)[2]);
   await ok(admin, 'PUT', `${co(A)}/categories`, { kind: 'EXPENSE', name: 'Sheet test' });
   deny = true; await no(400, /as Editor/, boss, 'POST', '/finance-hub/sheet/sync');
