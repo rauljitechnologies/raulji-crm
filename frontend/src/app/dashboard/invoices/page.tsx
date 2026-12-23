@@ -586,12 +586,12 @@ export default function InvoicesPage() {
   const [finBusy, setFinBusy] = useState('');
   const toggleFinance = async (inv: any) => {
     const on = inv.finance === 'NO';
-    if (inv.finance === 'ADDED' && !window.confirm(`Take ${inv.invoiceNumber} out of the Finance Hub accounts?`)) return;
+    if (inv.finance === 'ADDED' && !window.confirm(`Take ${inv.invoiceNumber} out of the Finance Hub? Its payments there go too, and come back if you assign it again.`)) return;
     setFinBusy(inv.invoiceId);
     try {
-      const { finance } = await invoiceApi.finance(inv._companyId || cid, inv.invoiceId, on);
+      const { finance, restored, dropped } = await invoiceApi.finance(inv._companyId || cid, inv.invoiceId, on);
       setAllInvoices(prev => prev.map(i => i.invoiceId === inv.invoiceId ? { ...i, finance } : i));
-      toast(finance === 'ADDED' ? `${inv.invoiceNumber} is now counted in Finance.` : finance === 'YES' ? `${inv.invoiceNumber} is a draft. Finance will count it once it is sent.` : `${inv.invoiceNumber} removed from Finance.`);
+      toast(finance === 'ADDED' ? `${inv.invoiceNumber} is now counted in Finance${restored ? ', with its earlier payments' : ''}.${dropped ? ' The bill has changed, so enter its payment again.' : ''}` : finance === 'YES' ? `${inv.invoiceNumber} is a draft. Finance will count it once it is sent.` : `${inv.invoiceNumber} removed from Finance.`);
     } catch (e: any) { toast(e.message, 'err'); }
     finally { setFinBusy(''); }
   };

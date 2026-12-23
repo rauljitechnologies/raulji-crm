@@ -72,21 +72,49 @@ async function postInvoiceTx(tx, companyId, invoiceId, userId) {
   if ((await standing(tx, 'INVOICE', invoiceId)).length) throw new FinanceError('This invoice is already posted.', 'DUPLICATE');
   const co = await tx.company.findUnique({ where: { companyId }, select: { gst: true } }), copy = { gstType: gstTypeOf({ ...inv, finDetail: null }, co.gst), bill: billOf(inv) };
   await tx.finInvoiceDetail.upsert({ where: { invoiceId }, create: { invoiceId, companyId, ...copy }, update: copy });
-  const j = await post(tx, { companyId, date: inv.invoiceDate, kind: 'INVOICE', sourceType: 'INVOICE', sourceId: invoiceId, memo: inv.invoiceNumber, userId, lines: [dr('RECEIVABLE', total), cr('INCOME_PENDING', taxable), cr('GST_OUTPUT', gst)] });
+  const j = await post(tx, { companyId, date: inv.finDetail?.bill ? await undoDate(tx, companyId, day(iso(inv.invoiceDate))) : inv.invoiceDate, kind: 'INVOICE', sourceType: 'INVOICE', sourceId: invoiceId, memo: inv.invoiceNumber, userId, lines: [dr('RECEIVABLE', total), cr('INCOME_PENDING', taxable), cr('GST_OUTPUT', gst)] });
   await audit(tx, { companyId, userId, action: 'POST', entity: 'INVOICE', entityId: invoiceId, after: { taxable: rupees(taxable), gst: rupees(gst) } });
-  return j;
+  const was = inv.finDetail?.bill, sameBill = !!was && paise(was.subtotal) === taxable && paise(was.totalGst) === gst;
+  return { ...j, ...(await restoreReceipts(tx, companyId, invoiceId, sameBill, userId)) };
 }
 
-// Takes an invoice out of the hub. It can be picked again, with its bill as it is then.
-async function reverseInvoice(companyId, invoiceId, { date, reason }, userId) {
+// Undoing something, or bringing it back, belongs on its own date, so the months stay
+// right. Once that month's GST is filed or its profit distributed, today's date is used.
+async function undoDate(tx, companyId, date) {
+  const d = new Date(date), now = new Date(Math.max(d, day(iso(Date.now() + 5.5 * 3600000))));
+  const filed = await tx.finGstPeriod.count({ where: { companyId, year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, filingStatus: 'FILED' } });
+  return filed || await tx.finDistribution.count({ where: { companyId, status: 'FINAL', upTo: { gte: d } } }) ? now : d;
+}
+
+// Takes an invoice out of the hub, together with its payments. They are kept as REMOVED
+// and come back when the same bill is added again.
+async function reverseInvoice(companyId, invoiceId, { reason }, userId) {
   need(text(reason), 'A reason is required.');
   return withCompany(companyId, async (tx) => {
-    if (await tx.finReceipt.count({ where: { invoiceId, status: 'POSTED' } })) throw new FinanceError('Reverse the payments on this invoice first.');
     const [j] = await standing(tx, 'INVOICE', invoiceId);
     need(j, 'This invoice is not in the accounts.');
-    await reverse(tx, j.journalId, { date: date || new Date(Math.max(j.date, day(iso(Date.now() + 5.5 * 3600000)))), userId, reason });
+    for (const r of await tx.finReceipt.findMany({ where: { invoiceId, status: 'POSTED' }, orderBy: { createdAt: 'desc' } })) {
+      const { date } = await tx.finJournal.findUnique({ where: { journalId: r.journalId } });
+      await reverse(tx, r.journalId, { date: await undoDate(tx, companyId, date), userId, reason });
+      await tx.finReceipt.update({ where: { receiptId: r.receiptId }, data: { status: 'REMOVED' } });
+      await audit(tx, { companyId, userId, action: 'REVERSE', entity: 'RECEIPT', entityId: r.receiptId, reason });
+    }
+    await reverse(tx, j.journalId, { date: await undoDate(tx, companyId, j.date), userId, reason });
     await audit(tx, { companyId, userId, action: 'REVERSE', entity: 'INVOICE', entityId: invoiceId, reason });
   });
+}
+
+// Payments that left with the invoice come back with it, unless the bill has changed since
+async function restoreReceipts(tx, companyId, invoiceId, sameBill, userId) {
+  const gone = await tx.finReceipt.findMany({ where: { invoiceId, status: 'REMOVED' }, orderBy: { createdAt: 'asc' } });
+  if (gone.length) await tx.finReceipt.updateMany({ where: { invoiceId, status: 'REMOVED' }, data: { status: 'REVERSED' } });
+  if (!sameBill) return { restored: 0, dropped: gone.length };
+  for (const g of gone) {
+    const r = await recordReceiptTx(tx, companyId, invoiceId, g, userId, await undoDate(tx, companyId, g.date));
+    await tx.finReceipt.update({ where: { receiptId: r.receiptId }, data: { tdsCertificate: g.tdsCertificate, tdsStatus: g.tdsStatus } });
+    await tx.finAttachment.updateMany({ where: { entityType: 'RECEIPT', entityId: g.receiptId }, data: { entityId: r.receiptId } });
+  }
+  return { restored: gone.length, dropped: 0 };
 }
 
 const receiptSum = async (tx, invoiceId) => {
@@ -96,7 +124,7 @@ const receiptSum = async (tx, invoiceId) => {
 };
 
 const recordReceipt = (companyId, invoiceId, b, userId) => withCompany(companyId, (tx) => recordReceiptTx(tx, companyId, invoiceId, b, userId));
-async function recordReceiptTx(tx, companyId, invoiceId, b, userId) {
+async function recordReceiptTx(tx, companyId, invoiceId, b, userId, ledgerDate) {
   const bank = nonNegative(b.bankAmount, 'Bank amount'), tds = nonNegative(b.tdsAmount, 'TDS'), charges = nonNegative(b.bankCharges, 'Bank charges');
   const discount = nonNegative(b.discount, 'Discount'), other = nonNegative(b.otherDeductions, 'Other deductions');
   const settled = bank + tds + charges + discount + other;
@@ -110,7 +138,7 @@ async function recordReceiptTx(tx, companyId, invoiceId, b, userId) {
   // Taxable part is cumulative, so part payments add up to exactly the invoice's taxable amount
   const taxablePart = Math.round(taxable * (before.settled + settled) / total) - before.taxable;
   const ref = { bankAccountId: need(text(b.bankAccountId), 'Bank account is required.') };
-  const j = await post(tx, { companyId, date, kind: 'RECEIPT', sourceType: 'INVOICE_RECEIPT', sourceId: invoiceId, memo: inv.invoiceNumber, userId, lines: [
+  const j = await post(tx, { companyId, date: ledgerDate || date, kind: 'RECEIPT', sourceType: 'INVOICE_RECEIPT', sourceId: invoiceId, memo: inv.invoiceNumber, userId, lines: [
     dr('BANK', bank, ref), dr('TDS_RECEIVABLE', tds), dr('EXPENSE', charges + discount + other), cr('RECEIVABLE', settled),
     dr('INCOME_PENDING', taxablePart), cr('INCOME', taxablePart),
   ] });

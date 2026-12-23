@@ -276,17 +276,32 @@ test('assigning an invoice to Finance counts it, and taking it back undoes that'
   assert.deepEqual([await listed(id), await state(id)], [false, 'NO']);
   await no(400, /not assigned to Finance/, admin, 'POST', `${co(A)}/invoices/${id}/import`, {});
   assert.equal((await call(...put(id, true, sagar))).status, 403);
-  assert.deepEqual(await ok(...put(id, true)), { finance: 'ADDED' });
-  assert.deepEqual(await ok(...put(id, true)), { finance: 'ADDED' });
+  assert.equal((await ok(...put(id, true))).finance, 'ADDED');
+  assert.equal((await ok(...put(id, true))).finance, 'ADDED');
   assert.deepEqual([await listed(id), await state(id), await billed()], [true, 'ADDED', start + 1180]);
-  const { receiptId } = await ok(admin, 'POST', `${co(A)}/invoices/${id}/receipts`, { bankAccountId: bank, date: '2026-06-09', bankAmount: 100 });
-  await no(409, /Reverse the payments/, ...put(id, false));
-  await ok(admin, 'POST', `${co(A)}/receipts/${receiptId}/reverse`, { reason: 'Test', date: '2026-06-09' });
-  assert.deepEqual(await ok(...put(id, false)), { finance: 'NO' });
+  await ok(admin, 'POST', `${co(A)}/invoices/${id}/receipts`, { bankAccountId: bank, date: '2026-06-09', bankAmount: 100 });
+  const { receiptId: second } = await ok(admin, 'POST', `${co(A)}/invoices/${id}/receipts`, { bankAccountId: bank, date: '2026-07-09', bankAmount: 50, tdsAmount: 20, reference: 'RR2' });
+  await ok(admin, 'PUT', `${co(A)}/receipts/${second}/tds`, { certificate: 'C1' });
+  // removing takes the payments along, month by month, and assigning again brings them back
+  const months = async () => (await see(`overview?companyId=${A}`)).months.map((m) => [m.month, m.income, m.gstOutput]), full = await see(`overview?companyId=${A}`), was = await months();
+  assert.equal((await ok(...put(id, false))).finance, 'NO');
+  const none = await months(); assert.notDeepEqual(none, was);
+  assert.equal(await prisma.finReceipt.count({ where: { invoiceId: id, status: 'POSTED' } }), 0);
+  assert.deepEqual(await ok(...put(id, true)), { finance: 'ADDED', restored: 2, dropped: 0 });
+  assert.deepEqual([await months(), (await see(`overview?companyId=${A}`)).billing, (await see(`overview?companyId=${A}`)).total], [was, full.billing, full.total]);
+  assert.deepEqual((await prisma.finReceipt.findMany({ where: { invoiceId: id, status: 'POSTED' }, orderBy: { date: 'asc' } })).map((r) => [Number(r.bankAmount), Number(r.tdsAmount), r.reference, r.tdsCertificate]), [[100, 0, null, null], [50, 20, 'RR2', 'C1']]);
+  await ok(...put(id, false));
+  assert.deepEqual(await months(), none);
+  // a changed bill does not take old payments back
+  await prisma.invoice.update({ where: { invoiceId: id }, data: { subtotal: 2000, totalGst: 360, grandTotal: 2360 } });
+  assert.deepEqual(await ok(...put(id, true)), { finance: 'ADDED', restored: 0, dropped: 2 });
+  await ok(...put(id, false));
+  assert.deepEqual(await ok(...put(id, true)), { finance: 'ADDED', restored: 0, dropped: 0 });
+  assert.equal((await ok(...put(id, false))).finance, 'NO');
   assert.deepEqual([await listed(id), await billed()], [false, start]);
   // a draft waits until it is sent, and an edit after that changes nothing in the hub
   const d = await make({ status: 'DRAFT' });
-  assert.deepEqual([await ok(...put(d, true)), await billed()], [{ finance: 'YES' }, start]);
+  assert.deepEqual([(await ok(...put(d, true))).finance, await billed()], ['YES', start]);
   await ok(admin, 'POST', `/companies/${A}/invoices/${d}/send`, {});
   assert.deepEqual([await state(d), await billed()], ['ADDED', start + 1180]);
   await ok(admin, 'PUT', `/companies/${A}/invoices/${d}`, { items: [{ description: 'x', quantity: 1, unitPrice: 5, gstPercent: 18 }] });

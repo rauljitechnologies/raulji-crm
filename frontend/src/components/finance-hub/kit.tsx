@@ -23,7 +23,9 @@ const fyStart = (d: string) => `${+d.slice(0, 4) - (d.slice(5, 7) < '04' ? 1 : 0
 export function HubProvider({ children, fallback }: { children: React.ReactNode; fallback: (error: string) => React.ReactNode }) {
   const [setup, setSetup] = useState<any>(null), [error, setError] = useState(''), [companyId, setCo] = useState('ALL'), [range, setRange] = useState<any>(null);
   const { toast, ToastContainer } = useToast();
-  const reload = useCallback(async () => { try { setSetup(await hubApi.get('setup')); } catch (e: any) { setError(e.message); } }, []);
+  const loaded = useRef('');
+  // An unchanged answer keeps the same object, so half-filled forms are left alone
+  const reload = useCallback(async () => { try { const d = await hubApi.get('setup'), text = JSON.stringify(d); if (text !== loaded.current) { loaded.current = text; setSetup(d); } } catch (e: any) { if (loaded.current) toast(e.message, 'err'); else setError(e.message); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { reload(); setCo(sessionStorage.getItem('fh-company') || 'ALL'); }, [reload]);
   const setCompanyId = (v: string) => { setCo(v); sessionStorage.setItem('fh-company', v); };
   if (error) return <>{fallback(error)}</>;
@@ -37,6 +39,25 @@ export function HubProvider({ children, fallback }: { children: React.ReactNode;
   );
 }
 
+// Everything on screen is read again every few seconds, without a loading message
+const EVERY = 5000, onScreen = new Set<() => Promise<boolean>>();
+const refreshAll = async () => (await Promise.all([...onScreen].map((f) => f()))).every(Boolean);
+
+function Sync() {
+  const h = useHub(), [at, setAt] = useState<Date | null>(null), [failed, setFailed] = useState(false), [busy, setBusy] = useState(false), running = useRef(false);
+  const run = useCallback(async () => {
+    if (running.current) return; running.current = true;
+    try { const ok = await refreshAll(); setFailed(!ok); if (ok) setAt(new Date()); } finally { running.current = false; }
+  }, []);
+  useEffect(() => {
+    const tick = () => { if (!document.hidden) run(); }, timer = setInterval(tick, EVERY);
+    document.addEventListener('visibilitychange', tick);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
+  }, [run]);
+  const now = async () => { setBusy(true); try { await Promise.all([run(), h?.reload()]); } finally { setBusy(false); } };
+  return <><span className="fh-sub" style={{ whiteSpace: 'nowrap', color: failed ? 'var(--danger-ink)' : undefined }}>{failed ? 'Not updated, trying again' : at ? `Updated ${at.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', second: '2-digit' })}` : ''}</span><Btn onClick={now} busy={busy}>Sync</Btn></>;
+}
+
 // Reads one Finance Hub address again whenever its filter changes; late answers are dropped
 export function useLoad(path: string | null, q?: any) {
   const [state, setState] = useState<{ data: any; error: string }>({ data: undefined, error: '' }), run = useRef(0), key = JSON.stringify(q || {});
@@ -47,6 +68,14 @@ export function useLoad(path: string | null, q?: any) {
     catch (e: any) { if (n === run.current) setState({ data: undefined, error: e.message }); }
   }, [path, key]);
   useEffect(() => { reload(); }, [reload]);
+  useEffect(() => {
+    if (!path) return;
+    const quiet = async () => {
+      const n = run.current;
+      try { const data = await hubApi.get(path, JSON.parse(key)); if (n === run.current) setState((s) => (!s.error && JSON.stringify(s.data) === JSON.stringify(data) ? s : { data, error: '' })); return true; } catch { return false; }
+    };
+    onScreen.add(quiet); return () => { onScreen.delete(quiet); };
+  }, [path, key]);
   return { ...state, reload };
 }
 
@@ -54,7 +83,7 @@ export function useLoad(path: string | null, q?: any) {
 export function Page({ title, sub, actions, filter = true, load, extra, children }: { title: string; sub?: string; actions?: React.ReactNode; filter?: boolean; extra?: React.ReactNode; load?: { data: any; error: string; reload: () => void }; children?: React.ReactNode }) {
   return (
     <div className="fh"><div className="fh-in">
-      <header className="fh-head"><div><h1>{title}</h1>{sub && <p className="fh-sub">{sub}</p>}</div>{actions && <div className="fh-acts">{actions}</div>}</header>
+      <header className="fh-head"><div><h1>{title}</h1>{sub && <p className="fh-sub">{sub}</p>}</div><div className="fh-acts">{load && <Sync />}{actions}</div></header>
       {filter && <Filter>{extra}</Filter>}
       {load?.error ? <Note tone="bad">{load.error} <button className="fh-link" onClick={load.reload}>Try again</button></Note> : load && !load.data ? <div className="fh-empty" role="status">Loading…</div> : children}
     </div></div>

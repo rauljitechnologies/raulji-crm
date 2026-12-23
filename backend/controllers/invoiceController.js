@@ -254,16 +254,17 @@ exports.assignFinance = async (req, res) => {
     const state = (await financeState(companyId, [inv]))[id];
     if (!state) return refuse('This company is not in the Finance Hub.');
     if (on && inv.status === 'CANCELLED') return refuse('A cancelled invoice cannot be assigned to Finance.');
+    let paid = {};
     if (on && state !== 'ADDED') {
       await prisma.invoice.update({ where, data: { inFinance: true } });
-      try { if (inv.status !== 'DRAFT') await accounts.postInvoice(companyId, id, req.user.userId); }
+      try { if (inv.status !== 'DRAFT') paid = await accounts.postInvoice(companyId, id, req.user.userId); }
       catch (err) { await prisma.invoice.update({ where, data: { inFinance: inv.inFinance } }); throw err; }
     }
     if (!on) {
       if (state === 'ADDED') await accounts.reverseInvoice(companyId, id, { reason: 'Finance assignment removed on the CRM Invoices page' }, req.user.userId);
       await prisma.invoice.update({ where, data: { inFinance: false } });
     }
-    return res.json({ success: true, data: { finance: !on ? 'NO' : inv.status === 'DRAFT' && state !== 'ADDED' ? 'YES' : 'ADDED' } });
+    return res.json({ success: true, data: { finance: !on ? 'NO' : inv.status === 'DRAFT' && state !== 'ADDED' ? 'YES' : 'ADDED', restored: paid.restored || 0, dropped: paid.dropped || 0 } });
   } catch (err) {
     if (err.name === 'FinanceError') return refuse(err.message);
     return res.status(500).json({ success: false, error: { message: err.message } });

@@ -820,7 +820,7 @@ export function AssignModal({ inv, cid, onClose, onDone }: any) {
               <div className="min-w-0">
                 <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)' }}>Finance Hub</div>
                 <div style={{ fontSize: 10.5, color: 'var(--text-3)' }}>
-                  {fin !== wasFin ? (fin ? (inv.status === 'DRAFT' ? 'A draft is counted once it is sent' : 'Will be counted in Finance') : 'Will be taken out of Finance')
+                  {fin !== wasFin ? (fin ? (inv.status === 'DRAFT' ? 'A draft is counted once it is sent' : 'Will be counted in Finance') : 'Will be taken out of Finance, with its payments')
                     : inv.finance === 'ADDED' ? 'Already counted in Finance' : wasFin ? 'Assigned, counted once it is sent' : 'Count this invoice in Finance'}
                 </div>
               </div>
