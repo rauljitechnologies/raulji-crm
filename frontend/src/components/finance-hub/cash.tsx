@@ -10,10 +10,13 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 export function Cash({ companies, members, invoices, to, after }: { companies: any[]; members: any[]; invoices: any[]; to: string; after: () => void }) {
   const h = useHub(), dlg = useDialog(after), list = companies.filter((c) => c.startDate), both = list.length > 1;
   const add = (f: (c: any) => number) => list.reduce((a, c) => a + Math.round((f(c) || 0) * 100), 0) / 100, moved = (k: string) => add((c) => c.cash?.[k]);
-  const setBalance = (c: any) => dlg.open({ title: `Bank balance, ${short(c.name)}`, done: 'Bank balance saved.', button: 'Save balance', start: { balance: c.now.bank > 0 && to === h.setup.today ? c.now.bank : '' },
-    fields: [{ k: 'balance', label: 'Money in the bank today', type: 'number', hint: 'Copy it from the bank app or passbook. Add cash in hand if you keep any.' }],
-    text: () => <Note>Enter every payment and expense up to today first. From here on, each new payment adds to this balance, and each expense or profit taken reduces it.</Note>,
-    run: (x: any) => hubApi.co(c.companyId, 'bank-balance', { balance: x.balance }, 'PUT') });
+  // One button and one popup for every company; a box left empty changes nothing
+  const typed = (v: any) => list.filter((c) => String(v[c.companyId] ?? '').trim() !== '');
+  const setBalance = () => dlg.open({ title: 'Enter bank balance', done: 'Bank balance saved.', button: 'Save balance',
+    start: Object.fromEntries(list.map((c) => [c.companyId, c.balanceSetOn && c.now.bank >= 0 && to === h.setup.today ? String(c.now.bank) : ''])),
+    fields: list.map((c) => ({ k: c.companyId, label: both ? short(c.name) : 'Money in the bank today', type: 'number' as const, optional: true, placeholder: 'Balance today' })),
+    text: (v) => <>{both && <Rows rows={[['Total in the bank', r2(typed(v).reduce((a, c) => a + (Number(v[c.companyId]) || 0), 0)), true]]} />}<Note>Copy today&apos;s balance from the bank app. Enter every payment and expense up to today first.</Note></>,
+    run: async (v: any) => { const set = typed(v); if (!set.length) throw new Error('Enter the bank balance.'); for (const c of set) await hubApi.co(c.companyId, 'bank-balance', { balance: v[c.companyId] }, 'PUT'); } });
   if (!list.length) return null;
 
   // The invoices whose payments make up the money received
@@ -32,7 +35,7 @@ export function Cash({ companies, members, invoices, to, after }: { companies: a
 
   return (
     <Card title="Money in the bank and free to use" sub={`${both ? `${list.map((c) => short(c.name)).join(' and ')} together, as` : 'As'} on ${date(to, true)}`}
-      actions={h.superAdmin && list.map((c) => <Btn sm key={c.companyId} onClick={() => setBalance(c)}>{c.balanceSetOn ? 'Update' : 'Enter'} bank balance{both && `, ${short(c.name)}`}</Btn>)}>
+      actions={h.superAdmin && <Btn pri onClick={setBalance}>{missing.length ? 'Enter' : 'Update'} bank balance</Btn>}>
       <div className="fh-grid">
         <div className="fh-cash s6">
           <h2>Bank money</h2>
