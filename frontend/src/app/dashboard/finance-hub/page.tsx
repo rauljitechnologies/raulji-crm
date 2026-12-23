@@ -25,7 +25,7 @@ export default function Overview() {
         </Card>
         {bills.data && <Receive all={bills.data} after={after} byInvoice />}
         <Card title="Payments entered">
-          <Table id={(r) => r.receiptId} rows={paid} empty="No payments entered yet." foot={paid.length ? ['Total', '', money(total(paid, 'bankAmount')), money(total(paid, 'gst')), money(total(paid, 'tds')), ''] : undefined} cols={[['Date', (r) => date(r.date)], ['Invoice', (r) => <>{r.inv.number}<small>{r.inv.client}</small></>], ['Received', (r) => amount(r.bankAmount), true], ['GST in it', (r) => amount(r.gst), true], ['TDS by client', (r) => amount(r.tds), true],
+          <Table id={(r) => r.receiptId} rows={paid} empty="No payments entered yet." foot={paid.length ? ['Total', '', money(total(paid, 'bankAmount')), money(total(paid, 'gst')), money(total(paid, 'tds')), money(Math.round((total(paid, 'bankAmount') - total(paid, 'gst')) * 100) / 100), ''] : undefined} cols={[['Date', (r) => date(r.date)], ['Invoice', (r) => <>{r.inv.number}<small>{r.inv.client}</small></>], ['Received', (r) => amount(r.bankAmount), true], ['GST in it', (r) => amount(r.gst), true], ['TDS by client', (r) => amount(r.tds), true], ['Net Earning', (r) => amount(Math.round((r.bankAmount - r.gst) * 100) / 100), true],
             ['', (r) => <Btn sm onClick={() => dlg.undo('Reverse this payment', (reason) => hubApi.co(r.inv.companyId, `${r.path}/${r.receiptId}/reverse`, { reason, date: r.date }), `${money(r.bankAmount)} received from ${r.inv.client} will be taken out of the accounts.`)}>Reverse</Btn>]]} />
         </Card>
         {dlg.node}
