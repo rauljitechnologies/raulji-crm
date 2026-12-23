@@ -46,8 +46,8 @@ async function markPaid(inv, b, userId) {
     const addBank = bank - paise(now.paidAmount), addTds = tds ? tds - paise(now.tdsAmount) : 0;
     if (addBank < 0 || addTds < 0) stop('To reduce a recorded payment, reverse it in the Finance Hub.');
     if (!addBank && !addTds) stop('Enter the total received so far, including this payment.');
-    const banks = await tx.finBankAccount.findMany({ where: { companyId: inv.companyId, isActive: true }, select: { bankAccountId: true } });
-    const bankAccountId = b.bankAccountId || (banks.length === 1 ? banks[0].bankAccountId : stop('Record this payment in the Finance Hub, where you can choose the bank account.'));
+    const banks = await tx.finBankAccount.findMany({ where: { companyId: inv.companyId, isActive: true }, orderBy: { createdAt: 'asc' }, select: { bankAccountId: true } });
+    const bankAccountId = b.bankAccountId || banks[0]?.bankAccountId;
     if (!posted) {
       if (now.status === 'DRAFT') await tx.invoice.update({ where: { invoiceId: inv.invoiceId }, data: { status: 'SENT' } });
       await postInvoiceTx(tx, inv.companyId, inv.invoiceId, userId);

@@ -50,7 +50,7 @@ async function post(tx, { companyId, date, kind, sourceType, sourceId, memo, use
   // The opening balance already includes everything before the start date
   if (banks.length && kind !== 'OPENING' && !reversalOfId) {
     const s = await tx.finSettings.findUnique({ where: { companyId }, select: { startDate: true } });
-    if (s?.startDate && day(date) < s.startDate) throw new FinanceError('This date is before the accounts start. That money is already in the opening balance.');
+    if (s?.startDate && day(date) < s.startDate) throw new FinanceError('This date is before the accounts start.');
   }
   return tx.finJournal.create({
     data: {

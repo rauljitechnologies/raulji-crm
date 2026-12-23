@@ -106,10 +106,9 @@ async function checkWithdrawal(tx, w) {
   const others = await tx.finWithdrawal.findMany({ where: { companyId: w.companyId, status: 'APPROVED', NOT: { withdrawalId: w.withdrawalId || '' } } });
   const held = (f) => others.filter(f).reduce((a, o) => a + paise(o.amount), 0);
   const owed = ((reimburse ? pos.memberReimbursement : pos.memberProfit)[w.memberId] || 0) - held((o) => o.memberId === w.memberId && o.kind === w.kind);
-  const inBank = (pos.bankAccounts[w.bankAccountId] || 0) - held((o) => o.bankAccountId === w.bankAccountId);
   // Money owed back to members is already set aside in `free`, so a reimbursement does not use it up
   const free = pos.free - held((o) => o.kind === 'PROFIT') + (reimburse ? p : 0);
-  const hard = p > owed ? `Only ${show(Math.max(owed, 0))} is payable to this member.` : p > inBank ? `That account only has ${show(Math.max(inBank, 0))} available.` : null;
+  const hard = p > owed ? `Only ${show(Math.max(owed, 0))} is payable to this member.` : null;
   return { hard, free, short: Math.max(0, p - free) };
 }
 
@@ -159,7 +158,7 @@ async function payWithdrawal(companyId, withdrawalId, { date, reference }, userI
     // Balances may have changed since approval. A new reserve shortfall needs a fresh approval.
     const { hard, short } = await checkWithdrawal(tx, w), { reservePolicy } = await settingsFor(tx, companyId);
     if (hard) throw new FinanceError(hard);
-    if (short && !w.overrideReason && reservePolicy !== 'WARN') throw new FinanceError(`The bank balance has changed: this is now ${show(short)} more than the safe balance. Reject it and request again.`, 'RESERVE');
+    if (short && !w.overrideReason && reservePolicy !== 'WARN') throw new FinanceError(`The safe balance has changed: this is now ${show(short)} more than the safe balance. Reject it and request again.`, 'RESERVE');
     const p = paise(w.amount);
     await post(tx, { companyId, date: paidOn, kind: 'WITHDRAWAL', sourceType: 'WITHDRAWAL', sourceId: withdrawalId, memo: reference, userId,
       lines: [dr(w.kind === 'REIMBURSEMENT' ? 'MEMBER_REIMBURSEMENT' : 'MEMBER_PROFIT', p, { memberId: w.memberId }), cr('BANK', p, { bankAccountId: w.bankAccountId })] });

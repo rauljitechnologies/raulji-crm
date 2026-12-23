@@ -15,7 +15,6 @@ const ITEMS: [string, string, React.ReactNode][] = [
   ['/entries', 'Custom entries', <svg key="i" {...S}><path d="M12 5v14M5 12h14" /></svg>],
   ['/tax', 'GST & TDS', <svg key="i" {...S}><path d="M19 5 5 19" /><circle cx="7" cy="7" r="2.5" /><circle cx="17" cy="17" r="2.5" /></svg>],
   ['/profit', 'Profit & members', <svg key="i" {...S}><circle cx="12" cy="12" r="9" /><path d="M12 3v9l6 6.5" /></svg>],
-  ['/bank', 'Bank accounts', <svg key="i" {...S}><path d="M3 10h18L12 4 3 10ZM5 10v8M10 10v8M14 10v8M19 10v8M3 20h18" /></svg>],
   ['/reports', 'Reports', <NavIcon key="i" name="analytics" />],
   ['/settings', 'Finance settings', <svg key="i" {...S}><path d="M4 8h9M17 8h3M4 16h3M11 16h9" /><circle cx="15" cy="8" r="2" /><circle cx="9" cy="16" r="2" /></svg>],
 ];

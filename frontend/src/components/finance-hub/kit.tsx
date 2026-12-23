@@ -133,7 +133,8 @@ export function useDialog(after: () => void) {
 }
 export const customFields = (co: any, on: string): Field[] => (co?.customFields || []).filter((f: any) => f.appliesTo === on && f.isActive).map((f: any) => ({ k: `cf:${f.label}`, label: f.label, type: f.type.toLowerCase(), options: [['', 'Choose'], ...(f.options || []).map((o: string) => [o, o])], optional: true }));
 export const customValues = (v: any) => Object.fromEntries(Object.entries(v).filter(([k, x]) => k.startsWith('cf:') && x).map(([k, x]) => [k.slice(3), x]));
-export const accountsOf = (co: any) => (co?.bankAccounts || []).filter((a: any) => a.isActive).map((a: any) => [a.bankAccountId, a.name]);
+// Each company's money sits in one account made with its start date; it is never asked for
+export const moneyIn = (co: any): string | undefined => (co?.bankAccounts || []).find((a: any) => a.isActive)?.bankAccountId;
 
 // The record is saved by now, so a failed upload is reported on its own and not as a failed save
 export async function attach(cid: string, entityType: string, entityId: string, file: File | null | undefined, toast: Hub['toast']) {
@@ -162,4 +163,4 @@ export function useFormCompany() {
   const co = h.active.find((c) => c.companyId === id) || first;
   return { co, setCo: setId, options: h.active.map((c) => [c.companyId, short(c.name)]) };
 }
-export const NeedSetup = () => <Note tone="warn">Set the accounts start date and a bank account first. <a href="/dashboard/finance-hub/settings">Open finance settings</a></Note>;
+export const NeedSetup = () => <Note tone="warn">Set the accounts start date first. <a href="/dashboard/finance-hub/settings">Open finance settings</a></Note>;

@@ -181,6 +181,8 @@ exports.saveSettings = handle((req, c, u) => withCompany(c, async (tx) => {
   if (b.paymentMethods !== undefined) data.paymentMethods = [...new Set(list(b.paymentMethods).map((m) => text(m, 30)).filter(Boolean))];
   if (data.minReserve !== undefined || data.reservePolicy !== undefined || data.startDate !== undefined) superOnly(req);
   await tx.finSettings.upsert({ where: { companyId: c }, create: { companyId: c, ...data }, update: data });
+  // The hub does not ask for bank accounts: each company's money sits in one made here
+  if (data.startDate && !(await tx.finBankAccount.count({ where: { companyId: c } }))) await tx.finBankAccount.create({ data: { companyId: c, name: 'Company' } });
   await audit(tx, { companyId: c, userId: u, action: 'UPDATE', entity: 'SETTINGS', entityId: c, before: old && Object.fromEntries(Object.keys(data).map((k) => [k, old[k]])), after: data });
 }));
 exports.saveCategory = handle((req, c, u) => withCompany(c, async (tx) => {

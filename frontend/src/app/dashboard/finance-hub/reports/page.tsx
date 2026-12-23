@@ -10,7 +10,7 @@ export default function Reports() {
   const cats = [...new Set(h.setup.companies.flatMap((c: any) => c.categories.EXPENSE.map((x: any) => x.name)))] as string[];
   const cell = (c: any) => (row: any) => { const v = row[c.key]; return v === null || v === undefined || v === '' ? '' : c.type === 'money' ? amount(v) : c.type === 'date' ? date(v, true) : c.key === 'month' ? month(v, true) : c.key === 'company' ? short(v) : c.type === 'number' ? v : ['status', 'tdsStatus', 'category'].includes(c.key) ? label(v) : String(v); };
   return (
-    <Page title="Reports" sub="Fifteen reports, each with the same filters" load={list}>
+    <Page title="Reports" sub="Fourteen reports, each with the same filters" load={list}>
       <div className="fh-grid">
         <Card className="s3" title="Choose a report"><div className="fh-list">{list.data?.map((x: any) => <button type="button" key={x.key} aria-pressed={x.key === key} onClick={() => setKey(x.key)}>{x.title}</button>)}</div></Card>
         <Card className="s9" title={r?.title || 'Report'} sub={r && `${date(r.range.from, true)} to ${date(r.range.to, true)}, ${r.company}${r.note ? `. ${r.note}` : ''}`} actions={r && [['pdf', 'PDF'], ['xlsx', 'Excel'], ['csv', 'CSV']].map(([f, t]) => <Btn key={f} pri={f === 'pdf'} disabled={!!busy} onClick={() => save(f)}>{busy === f ? 'Preparing…' : t}</Btn>)}>

@@ -69,9 +69,9 @@ test('only companies added to the hub are shown', async () => {
 });
 
 test('set-up: start date, bank, members, split', async () => {
+  bank = (await ok(boss, 'POST', `${co(A)}/bank-accounts`, { name: 'HDFC', openingBalance: 100000, openingDate: '2026-04-01' })).bankAccountId;
+  bankB = (await ok(boss, 'POST', `${co(B)}/bank-accounts`, { name: 'SBI', openingBalance: 5000, openingDate: '2026-04-01' })).bankAccountId;
   for (const c of [A, B]) await ok(boss, 'PUT', `${co(c)}/settings`, { startDate: '2026-04-01', minReserve: 40000 });
-  bank = (await ok(boss, 'POST', `${co(A)}/bank-accounts`, { name: 'HDFC', openingBalance: 100000 })).bankAccountId;
-  bankB = (await ok(boss, 'POST', `${co(B)}/bank-accounts`, { name: 'SBI', openingBalance: 5000 })).bankAccountId;
   ym = (await ok(boss, 'POST', '/finance-hub/members', { name: 'Api Yuvraj', userId: admin.userId })).memberId;
   sm = (await ok(boss, 'POST', '/finance-hub/members', { name: 'Api Sagar', userId: sagar.userId })).memberId;
   await no(400, /100/, boss, 'POST', `${co(A)}/shares`, { effectiveFrom: '2026-04-01', shares: [{ memberId: null, percent: 30 }, { memberId: ym, percent: 35 }] });
@@ -211,15 +211,27 @@ test('dashboard adds up across companies', async () => {
   assert.equal(all.tds.deducted, 12000); assert.equal(all.tds.verified, 5000);
 });
 
+test('no bank account is ever asked for', async () => {
+  const c = (await prisma.company.create({ data: { name: 'Api C', slug: 'api-c', apiKey: 'apic', apiSecret: 's' } })).companyId;
+  await ok(boss, 'PUT', `${co(c)}/settings`, { startDate: '2026-04-01', minReserve: 0 });
+  await ok(boss, 'PUT', `${co(c)}/settings`, { startDate: '2026-04-01' });
+  const accounts = (await see('setup')).companies.find((x) => x.companyId === c).bankAccounts;
+  assert.equal(accounts.length, 1);
+  const i = await crmInvoice(boss, c, { clientName: 'Solo', amount: 1000, invoiceDate: '2026-05-01', dueDate: '2026-05-31' });
+  await ok(boss, 'PUT', `/companies/${c}/invoices/${i}/mark-paid`, { paidAmount: 1180, paymentDate: '2026-05-02' });
+  assert.equal((await see(`overview?companyId=${c}`)).total.now.bank, 1180);
+  await prisma.company.update({ where: { companyId: c }, data: { status: 'INACTIVE' } });
+});
+
 test('CSV text cannot start a formula', async () => {
   await ok(boss, 'POST', `${co(B)}/invoices/${await crmInvoice(boss, B, { clientName: '=HYPERLINK("x")', amount: 100, gstPercent: 0, invoiceDate: '2026-07-01', dueDate: '2026-07-31' })}/import`, {});
   const csv = (await call(boss, 'GET', `/finance-hub/reports/client-billing?${Q}&format=csv`)).file.toString('utf8');
   assert.ok(csv.includes(`"'=HYPERLINK(""x"")"`));
 });
 
-test('all 15 reports: screen, CSV and Excel carry the same rows', async () => {
+test('all 14 reports: screen, CSV and Excel carry the same rows', async () => {
   const list = await ok(boss, 'GET', '/finance-hub/reports');
-  assert.equal(list.length, 15);
+  assert.equal(list.length, 14);
   for (const { key } of list) {
     const r = await see(`reports/${key}`);
     assert.ok(r.rows.length, `${key} has no rows`);

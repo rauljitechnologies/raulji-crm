@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { hubApi } from '@/lib/api';
-import { Btn, Card, Fields, Files, NeedSetup, Note, Page, Rows, Seg, Table, Tag, accountsOf, amount, attach, customFields, customValues, date, label, money, short, total, useDialog, useFormCompany, useHub, useLoad } from '@/components/finance-hub/kit';
+import { Btn, Card, Fields, Files, NeedSetup, Note, Page, Rows, Seg, Table, Tag, amount, attach, customFields, customValues, date, label, money, moneyIn, short, total, useDialog, useFormCompany, useHub, useLoad } from '@/components/finance-hub/kit';
 
 const EMPTY = { description: '', vendor: '', vendorInvoiceNo: '', amount: '', gstPercent: '', itc: 'NO', reference: '', dueDate: '', notes: '', file: null };
 
@@ -10,18 +10,18 @@ export default function Expenses() {
   const h = useHub(), load = useLoad('expenses', h.filter), wait = useLoad('waiting', { companyId: h.companyId }), after = () => { load.reload(); wait.reload(); }, dlg = useDialog(after), { co, setCo, options } = useFormCompany();
   const cats = (co?.categories.EXPENSE || []).filter((c: any) => c.isActive).map((c: any) => [c.name, label(c.name)]);
   const [v, setV] = useState<any>({ ...EMPTY, date: h.setup.today }), [by, setBy] = useState('CO'), [busy, setBusy] = useState(false), [error, setError] = useState('');
-  const people = h.setup.members.filter((m: any) => m.isActive), who = people.find((m: any) => m.memberId === by), banks = accountsOf(co), bank = banks.find((b: any) => b[0] === v.bankAccountId)?.[0] || banks[0]?.[0];
+  const people = h.setup.members.filter((m: any) => m.isActive), who = people.find((m: any) => m.memberId === by);
   const base = Math.round((Number(v.amount) || 0) * 100), gst = Math.round(base * (Number(v.gstPercent) || 0) / 100), bill = (base + gst) / 100, itc = v.itc === 'YES' ? gst / 100 : 0;
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); if (busy) return; setBusy(true); setError('');
     try {
-      const { file, itc: _, ...b } = v, r = await hubApi.co(co.companyId, 'expenses', { ...b, itcEligible: v.itc === 'YES', customValues: customValues(v), bankAccountId: by === 'CO' ? bank : undefined, paidByMemberId: who?.memberId });
-      await attach(co.companyId, 'EXPENSE', r.expenseId, file, h.toast); h.toast('Expense saved.'); setV({ ...EMPTY, date: v.date, category: v.category, bankAccountId: v.bankAccountId }); after();
+      const { file, itc: _, ...b } = v, r = await hubApi.co(co.companyId, 'expenses', { ...b, itcEligible: v.itc === 'YES', customValues: customValues(v), bankAccountId: by === 'CO' ? moneyIn(co) : undefined, paidByMemberId: who?.memberId });
+      await attach(co.companyId, 'EXPENSE', r.expenseId, file, h.toast); h.toast('Expense saved.'); setV({ ...EMPTY, date: v.date, category: v.category }); after();
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   };
   // Who paid is asked for a CRM expense being added, and for a pending bill being paid
   const settle = (e: any, path: string, title: string) => {
-    const c = h.company(e.companyId), payers = [...accountsOf(c).map(([id, n]: any) => [`B:${id}`, `Company, ${n}`]), ...people.map((m: any) => [`M:${m.memberId}`, m.name])], post = path === 'post';
+    const c = h.company(e.companyId), payers = [[`B:${moneyIn(c)}`, 'Company'], ...people.map((m: any) => [`M:${m.memberId}`, m.name])], post = path === 'post';
     dlg.open({ title, start: { who: payers[0]?.[0], paidOn: post ? e.date : h.setup.today, itc: 'NO' }, button: post ? 'Add to accounts' : 'Mark paid',
       fields: (x) => [{ k: 'who', label: 'Paid by', type: 'select', options: post ? [...payers, ['', 'Not paid yet']] : payers }, { k: 'paidOn', label: 'Payment date', type: 'date', hide: !x.who }, { k: 'itc', label: 'GST input credit', type: 'select', options: [['NO', 'Not eligible'], ['YES', 'Eligible']], hide: !post || !e.gst }, { k: 'vendor', label: 'Vendor', optional: true, hide: !post }, { k: 'vendorInvoiceNo', label: 'Vendor invoice number', optional: true, hide: !post }],
       text: (x) => <Rows rows={[[e.description, e.total], x.who?.[0] === 'M' && ['Added to pending reimbursement', e.total, true]]} />,
@@ -32,13 +32,13 @@ export default function Expenses() {
     <Page title="Expenses" sub="Pick who paid, and reimbursements take care of themselves" actions={<Link className="fh-btn" href="/dashboard/expenses">Import CSV</Link>} load={load}>
       {!co ? <NeedSetup /> : <form className="fh-grid" onSubmit={save}>
         <Card className="s8" title="Add expense"><div className="fh-form">
-          <Fields v={{ ...v, companyId: co.companyId, bankAccountId: bank }} set={(p) => (p.companyId ? setCo(p.companyId) : setV((o: any) => ({ ...o, ...p })))} fields={[
+          <Fields v={{ ...v, companyId: co.companyId }} set={(p) => (p.companyId ? setCo(p.companyId) : setV((o: any) => ({ ...o, ...p })))} fields={[
             { k: 'companyId', label: 'Company', type: 'select', options }, { k: 'category', label: 'Category', type: 'select', options: [['', 'Choose'], ...cats] }, { k: 'description', label: 'Description' }, { k: 'vendor', label: 'Vendor', optional: true }, { k: 'vendorInvoiceNo', label: 'Vendor invoice number', optional: true }, { k: 'date', label: 'Expense date', type: 'date' }, { k: 'amount', label: 'Base amount', type: 'number' }, { k: 'gstPercent', label: 'GST rate %', type: 'number', optional: true, placeholder: '0', list: co.gstRates.map(String) }, { k: 'itc', label: 'Input credit', type: 'select', options: [['NO', 'Not eligible'], ['YES', 'Eligible']], hide: !gst },
-            { k: 'bankAccountId', label: 'Bank account', type: 'select', options: banks, hide: by !== 'CO' }, { k: 'method', label: 'Payment method', type: 'select', options: co.paymentMethods, hide: by === 'LATER' }, { k: 'dueDate', label: 'Due date', type: 'date', optional: true, hide: by !== 'LATER' }, { k: 'reference', label: 'Reference', optional: true }, { k: 'file', label: 'Receipt', type: 'file', optional: true }, ...customFields(co, 'EXPENSE'), { k: 'notes', label: 'Notes', type: 'area', optional: true }]} />
+            { k: 'method', label: 'Payment method', type: 'select', options: co.paymentMethods, hide: by === 'LATER' }, { k: 'dueDate', label: 'Due date', type: 'date', optional: true, hide: by !== 'LATER' }, { k: 'reference', label: 'Reference', optional: true }, { k: 'file', label: 'Receipt', type: 'file', optional: true }, ...customFields(co, 'EXPENSE'), { k: 'notes', label: 'Notes', type: 'area', optional: true }]} />
           <div className="fh-field"><span>Paid by</span><div><Seg label="Paid by" value={by} onChange={setBy} options={[['CO', 'Company'], ...people.map((m: any) => [m.memberId, m.name]), ['LATER', 'Not paid yet']]} /></div></div>
         </div></Card>
         <Card className="s4" title="What this will record"><div className="fh-form">
-          <Rows rows={[['Total bill', bill], ['GST input credit', itc], ['Reduces profit by', Math.round((bill - itc) * 100) / 100, true], ['Leaves the bank now', by === 'CO' ? bill : 0], who && [`Owed to ${who.name}`, bill], by === 'LATER' && ['Pending bill', bill]]} />
+          <Rows rows={[['Total bill', bill], ['GST input credit', itc], ['Reduces profit by', Math.round((bill - itc) * 100) / 100, true], ['Paid by the company now', by === 'CO' ? bill : 0], who && [`Owed to ${who.name}`, bill], by === 'LATER' && ['Pending bill', bill]]} />
           {who && bill > 0 && <Note tone="good">{who.name} paid personally. {money(bill)} is added to pending reimbursements, and the expense is counted once.</Note>}
           {error && <Note tone="bad">{error}</Note>}
           <div><Btn pri type="submit" busy={busy} disabled={!base}>Save expense</Btn></div>
