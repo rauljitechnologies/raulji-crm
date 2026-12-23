@@ -115,6 +115,7 @@ app.use('/api/v1',              require('./backend/routes'));
 // ── Daily backup scheduler (05:00 AM IST) ────────────────────────────────────
 require('./backend/services/backupScheduler').start();
 require('./backend/services/seoScheduler').start();
+require('./backend/services/finance/sheetSync').start();
 
 // ── 404 ───────────────────────────────────────────────────────────────────────
 app.use((req, res) => res.status(404).json({

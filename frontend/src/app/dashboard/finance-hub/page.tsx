@@ -5,6 +5,7 @@ import { Btn, Card, Note, Page, Table, amount, date, money, total, useDialog, us
 import { Cash } from '@/components/finance-hub/cash';
 import { Collection } from '@/components/finance-hub/collection';
 import { DIRECT, Receive } from '@/components/finance-hub/receive';
+import { SheetCard } from '@/components/finance-hub/sheet';
 import { Spending } from '@/components/finance-hub/spending';
 
 export default function Overview() {
@@ -20,6 +21,7 @@ export default function Overview() {
   return (
     <Page title="Finance overview" sub={`${date(h.range.from, true)} to ${date(h.range.to, true)}`} load={load}>
       {!!totals.length && <>
+        {h.superAdmin && <SheetCard />}
         <Cash companies={d.companies} members={d.members} to={h.range.to} />
         <div className="fh-kpis" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))' }}>{totals.map(([l, v, s]) => <div key={l} className="fh-card fh-kpi"><span>{l}</span><b>{money(v)}</b><small>{s}</small></div>)}</div>
         <Card>

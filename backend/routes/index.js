@@ -196,6 +196,9 @@ for (const k of ['setup', 'overview', 'invoices', 'expenses', 'entries', 'tax', 
 router.get( '/finance-hub/audit',         ...hubAll, hub.auditLog);
 router.get( '/finance-hub/reports',       ...hubAll, hub.reportList);
 router.get( '/finance-hub/reports/:key',  ...hubAll, hub.report);
+router.get( '/finance-hub/sheet',         ...hubAll, hub.sheetStatus);
+router.post('/finance-hub/sheet/sync',    ...hubAll, hub.sheetSync);
+router.get( '/finance-hub/sheet/csv',     ...hubAll, hub.sheetCsv);
 router.post('/finance-hub/members',       ...hubAll, hub.saveMember);
 router.put( '/finance-hub/members/:id',   ...hubAll, hub.saveMember);
 

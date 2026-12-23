@@ -8,6 +8,7 @@ const F = require('../services/finance/profit');
 const H = require('../services/finance/hub');
 const B = require('../services/finance/bankMatch');
 const reports = require('../services/finance/reports');
+const sheet = require('../services/finance/sheetSync');
 const { TYPES } = require('../services/finance/exportFile');
 
 const need = (v, message) => { if (!v) throw new FinanceError(message); return v; };
@@ -201,6 +202,11 @@ exports.auditLog = handle(async (req) => {
   const users = await prisma.user.findMany({ where: { userId: { in: [...new Set(rows.map((r) => r.userId).filter(Boolean))] } }, select: { userId: true, name: true } });
   return { total, page, rows: rows.map((r) => ({ ...r, user: users.find((x) => x.userId === r.userId)?.name || null, company: cos.find((x) => x.companyId === r.companyId)?.name || null })) };
 });
+
+// ── Google Sheet copy, Super Admin only ──────────────────────
+exports.sheetStatus = handle((req) => { superOnly(req); return sheet.status(); });
+exports.sheetSync = handle(async (req) => { superOnly(req); await sheet.sync(req.user.userId); return sheet.status(); });
+exports.sheetCsv = async (req, res) => { try { superOnly(req); return sendFile(res, 'application/zip', `finance_${H.today()}.zip`, await sheet.csvZip()); } catch (err) { return fail(res, err); } };
 
 // ── Attachments (payment proofs, bills) ──────────────────────
 const MIME = { 'application/pdf': (b) => b.slice(0, 5).toString('latin1') === '%PDF-', 'image/jpeg': (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff, 'image/png': (b) => b.slice(0, 8).toString('hex') === '89504e470d0a1a0a', 'image/webp': (b) => b.slice(0, 4).toString('latin1') === 'RIFF' && b.slice(8, 12).toString('latin1') === 'WEBP' };

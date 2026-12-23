@@ -524,3 +524,38 @@ test('settings, categories, custom fields and the audit trail', async () => {
   assert.ok(log.total > 20); assert.equal(log.rows[0].user, 'admin');
   assert.ok(!(await see('audit', outsider)).rows.some((r) => r.companyId !== B));
 });
+
+test('the Google Sheet copy: Super Admin only, all or nothing, and other tabs stay', async (t) => {
+  await no(403, /Super Admin/, admin, 'GET', '/finance-hub/sheet'); await no(403, /Super Admin/, admin, 'POST', '/finance-hub/sheet/sync'); await no(403, /Super Admin/, admin, 'GET', '/finance-hub/sheet/csv');
+  assert.deepEqual(await ok(boss, 'GET', '/finance-hub/sheet'), { connected: false });
+  await no(400, /not connected/, boss, 'POST', '/finance-hub/sheet/sync');
+  const fs = require('fs'), file = require('path').join(require('os').tmpdir(), `sheet-key-${process.pid}.json`), { privateKey, publicKey } = require('crypto').generateKeyPairSync('rsa', { modulusLength: 2048 });
+  fs.writeFileSync(file, JSON.stringify({ client_email: 'x@test', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) }));
+  Object.assign(process.env, { FINANCE_SHEET_ID: 'sheet1', FINANCE_SHEET_KEY_FILE: file });
+  const real = globalThis.fetch, sent = []; let deny = false;
+  t.after(() => { globalThis.fetch = real; fs.unlinkSync(file); delete process.env.FINANCE_SHEET_ID; delete process.env.FINANCE_SHEET_KEY_FILE; });
+  globalThis.fetch = async (url, o = {}) => {
+    if (!String(url).includes('googleapis')) return real(url, o);
+    const reply = (status, body) => new Response(JSON.stringify(body), { status });
+    if (url.includes('oauth2')) { assert.equal(jwt.verify(o.body.get('assertion'), publicKey, { algorithms: ['RS256'] }).iss, 'x@test'); return reply(200, { access_token: 'T' }); }
+    assert.equal(o.headers.Authorization, 'Bearer T');
+    if (!url.endsWith(':batchUpdate')) return reply(200, { sheets: [{ properties: { sheetId: 0, title: 'My notes' } }, { properties: { sheetId: 1, title: 'Invoices' } }] });
+    if (deny) return reply(403, { error: { message: 'no' } });
+    sent.push(JSON.parse(o.body).requests); return reply(200, {});
+  };
+  const s = await ok(boss, 'POST', '/finance-hub/sheet/sync'), req = sent[0], write = (id) => req.find((x) => x.updateCells?.range.sheetId === id).updateCells.rows;
+  assert.equal(s.changed, false); assert.equal(s.error, null); assert.equal(s.last.auto, false);
+  assert.deepEqual(req.filter((x) => x.addSheet).map((x) => x.addSheet.properties.title), ['Overview', 'Payments', 'Without invoice', 'Expenses', 'Profit taken', 'Members']);
+  assert.ok(!JSON.stringify(req).includes('"sheetId":0'));
+  const all = (await ok(boss, 'GET', '/finance-hub/invoices')).filter((i) => i.posted);
+  assert.equal(write(1).length, 1 + all.length); assert.ok(!JSON.stringify(req).includes('formulaValue'));
+  // the overview tab carries the figures of the screen
+  const id = req.find((x) => x.addSheet?.properties.title === 'Overview').addSheet.properties.sheetId, start = (await see('setup')).companies.map((c) => c.startDate).filter(Boolean).sort()[0], today = (await see('setup')).today;
+  const scr = await ok(boss, 'GET', `/finance-hub/overview?from=${start}&to=${today}`), val = (k) => write(id).find((x) => x.values[0].userEnteredValue.stringValue === k).values[1].userEnteredValue.numberValue;
+  assert.equal(val('Payment Received Total'), scr.billing.received); assert.equal(val('Net Total'), scr.billing.net); assert.equal(val('Invoice Grand Total'), scr.billing.billed);
+  await ok(admin, 'PUT', `${co(A)}/categories`, { kind: 'EXPENSE', name: 'Sheet test' });
+  deny = true; await no(400, /as Editor/, boss, 'POST', '/finance-hub/sheet/sync');
+  const bad = await ok(boss, 'GET', '/finance-hub/sheet'); assert.match(bad.error, /as Editor/); assert.equal(bad.last.at, s.last.at);
+  deny = false; const n = sent.length; await Promise.all([1, 2].map(() => ok(boss, 'POST', '/finance-hub/sheet/sync'))); assert.ok(sent.length - n >= 1); assert.equal((await ok(boss, 'GET', '/finance-hub/sheet')).error, null);
+  assert.equal((await call(boss, 'GET', '/finance-hub/sheet/csv')).file.slice(0, 2).toString(), 'PK');
+});

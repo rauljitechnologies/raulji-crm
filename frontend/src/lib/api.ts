@@ -205,6 +205,7 @@ export const hubApi = {
   coGet:(cid: string, path: string, q?: any)           => request<any>(`/companies/${cid}/finance-hub/${path}?${query(q)}`),
   co:   (cid: string, path: string, body: any = {}, method = 'POST') => request<any>(`/companies/${cid}/finance-hub/${path}`, { method, body: JSON.stringify(body) }),
   reportFile: async (key: string, q: any)              => (await request<Response>(`/finance-hub/reports/${key}?${query(q)}`)).blob(),
+  sheetCsv:   async ()                                 => (await request<Response>('/finance-hub/sheet/csv')).blob(),
   proofFile:  async (cid: string, id: string)          => (await request<Response>(`/companies/${cid}/finance-hub/attachments/${id}/file`)).blob(),
   invoicePdf: async (cid: string, id: string)          => (await request<Response>(`/companies/${cid}/invoices/${id}/pdf`)).blob(),
 };
