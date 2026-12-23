@@ -7,6 +7,10 @@ const need = (v, message) => { if (!v) throw new FinanceError(message); return v
 const settingsFor = async (tx, companyId) =>
   (await tx.finSettings.findUnique({ where: { companyId } })) || { basis: 'CASH', minReserve: 40000, reservePolicy: 'APPROVAL' };
 
+// The holding amount stays in the account, so it comes off the profit before anyone gets a share.
+// It is not an expense, and it never turns a profit into a loss.
+const toShare = (profit, reserve) => (profit > 0 ? Math.max(0, profit - Math.max(0, reserve)) : profit);
+
 // Everything the dashboard shows for a company, in paise
 async function position(tx, companyId, range = {}) {
   const { total: t, bank, profit, reimbursement } = await balances(tx, companyId, range);
@@ -17,6 +21,7 @@ async function position(tx, companyId, range = {}) {
     income: -t.INCOME, incomePending: -t.INCOME_PENDING, expense: t.EXPENSE, expensePending: t.EXPENSE_PENDING,
     cashProfit, accrualProfit: cashProfit - t.INCOME_PENDING - t.EXPENSE_PENDING,
     distributed: t.PROFIT_DISTRIBUTED, distributable: cashProfit - t.PROFIT_DISTRIBUTED, companyProfit: -t.COMPANY_PROFIT,
+    toShare: toShare(cashProfit - t.PROFIT_DISTRIBUTED, reserve),
     receivable: t.RECEIVABLE, payable, gstOutput: -t.GST_OUTPUT, gstInput: t.GST_INPUT, gstPaid: t.GST_PAID, gstDue, tdsReceivable: t.TDS_RECEIVABLE,
     bank: t.BANK, bankAccounts: bank, reserve, shortfall: Math.max(0, reserve - t.BANK), reimbursements,
     // GST credit carried forward is not cash, so a negative due never adds to free money
@@ -91,8 +96,8 @@ async function previewDistribution(tx, companyId, upTo) {
   const to = day(upTo, 'Date'), last = await lastDistribution(tx, companyId);
   if (last && to <= last.upTo) throw new FinanceError('Profit up to this date is already distributed.');
   const { cashProfit } = await position(tx, companyId, { to });
-  const { distributed } = await position(tx, companyId);
-  const available = cashProfit - distributed;
+  const { distributed, reserve } = await position(tx, companyId);
+  const available = toShare(cashProfit - distributed, reserve);
   const rules = await tx.finShareRule.findMany({ where: { companyId, effectiveFrom: { lte: to } }, orderBy: NEWEST_SPLIT, include: { lines: { include: { member: true } } } });
   const rule = need(rules[0], 'Set the profit split first.');
   const first = last ? null : await tx.finJournal.findFirst({ where: { companyId, lines: { some: { account: { in: ['INCOME', 'EXPENSE'] } } } }, orderBy: { date: 'asc' } });
@@ -110,7 +115,7 @@ async function distribute(companyId, { upTo, amount }, userId) {
   return withCompany(companyId, async (tx) => {
     const v = await previewDistribution(tx, companyId, upTo);
     const p = amount === undefined || amount === null || amount === '' ? v.available : positive(amount, 'Amount');
-    if (v.available <= 0) throw new FinanceError('There is no profit to distribute.');
+    if (v.available <= 0) throw new FinanceError('There is no profit to distribute after the holding amount.');
     if (p > v.available) throw new FinanceError(`Only ${show(v.available)} profit can be distributed.`);
     const lines = v.parts(p);
     const j = await post(tx, { companyId, date: v.upTo, kind: 'DISTRIBUTION', sourceType: 'DISTRIBUTION', sourceId: companyId, userId,
@@ -258,4 +263,4 @@ async function reverseWithdrawal(companyId, withdrawalId, { date, reason }, user
   });
 }
 
-module.exports = { NEWEST_SPLIT, position, setShares, addMember, contact, previewDistribution, distribute, reverseDistribution, requestWithdrawal, approveWithdrawal, rejectWithdrawal, payWithdrawal, recordDrawing, editDrawing, reverseWithdrawal };
+module.exports = { NEWEST_SPLIT, position, toShare, setShares, addMember, contact, previewDistribution, distribute, reverseDistribution, requestWithdrawal, approveWithdrawal, rejectWithdrawal, payWithdrawal, recordDrawing, editDrawing, reverseWithdrawal };

@@ -59,7 +59,7 @@ test('invoice totals: inclusive, exclusive, exempt, custom rate, override', () =
 });
 
 test('the brief: 6,00,000 collected less 4,50,000 expenses shares out 45,000 / 52,500 / 52,500', async () => {
-  const c = await company();
+  const c = await company({ reserve: 0 });
   await receive(c, await invoice(c, 600000), { bankAmount: 648000, tdsAmount: 60000 });
   await expense(c, 450000);
   const p = await pos(c);
@@ -195,7 +195,7 @@ test('GST: payable is output less input less paid, and cannot be overpaid', asyn
 });
 
 test('losses carry forward and finalised distributions never change', async () => {
-  const c = await company({ opening: 100000 });
+  const c = await company({ opening: 100000, reserve: 0 });
   await expense(c, 1000, { date: '2026-04-10' });
   await fails(F.distribute(c.id, { upTo: '2026-04-30' }, U), /no profit/i);
   await earn(c, 5000, { date: '2026-05-10' });
@@ -209,7 +209,7 @@ test('losses carry forward and finalised distributions never change', async () =
 });
 
 test('a new split applies only from its date', async () => {
-  const c = await company();
+  const c = await company({ reserve: 0 });
   await earn(c, 1000, { date: '2026-04-10' });
   const shares = [{ memberId: null, percent: 40 }, { memberId: c.y, percent: 30 }, { memberId: c.s, percent: 30 }];
   await fails(F.setShares(c.id, { effectiveFrom: '2026-07-01', shares: shares.slice(1) }, U), /100%/);
@@ -223,8 +223,21 @@ test('a new split applies only from its date', async () => {
   await fails(F.setShares(c.id, { effectiveFrom: '2026-07-15', shares }, U), /already distributed/);
 });
 
+test('the holding amount is kept before profit is shared', async () => {
+  assert.deepEqual([F.toShare(R(100), R(40)), F.toShare(R(30), R(40)), F.toShare(R(-5), R(40)), F.toShare(R(30), 0)], [R(60), 0, R(-5), R(30)]);
+  const c = await company({ reserve: 40000 });
+  await earn(c, 30000);
+  assert.equal((await pos(c)).toShare, 0);
+  await fails(F.distribute(c.id, { upTo: LATER }, U), /after the holding amount/);
+  await earn(c, 30000);
+  await fails(F.distribute(c.id, { upTo: LATER, amount: 20001 }, U), /Only .*20,000/);
+  await F.distribute(c.id, { upTo: LATER }, U);
+  const p = await pos(c);
+  assert.deepEqual([p.memberProfit[c.y], p.companyProfit, p.toShare, p.distributable], [R(7000), R(6000), 0, R(40000)]);
+});
+
 const admin = { userId: null, role: 'ADMIN' };
-async function ready(o) { const c = await company(o); await earn(c, 100000); await F.distribute(c.id, { upTo: LATER }, U); return c; }
+async function ready({ reserve = 40000, ...o } = {}) { const c = await company({ ...o, reserve: 0 }); await earn(c, 100000); await F.distribute(c.id, { upTo: LATER }, U); await prisma.finSettings.update({ where: { companyId: c.id }, data: { minReserve: reserve } }); return c; }
 const ask = (c, amount, o = {}) => F.requestWithdrawal(c.id, { memberId: c.y, bankAccountId: c.bank, amount, ...o }, U);
 
 test('withdrawals: member balance, approval, payment, reversal', async () => {

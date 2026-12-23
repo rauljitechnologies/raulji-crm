@@ -196,9 +196,13 @@ test('profit, withdrawals and what a member can see', async () => {
   // income 120000, expense 11500
   const p = await see(`profit?companyId=${A}`);
   assert.equal(p.total.distributable, 108500);
-  assert.equal(p.members.find((m) => m.memberId === sm).waiting, 37975);
+  // 40,000 stays in the account, so 68,500 is shared
+  assert.deepEqual([p.company.held, p.company.toShare, p.members.find((m) => m.memberId === sm).waiting], [40000, 68500, 23975]);
+  assert.equal((await ok(boss, 'GET', `${co(A)}/distributions/preview?upTo=2026-06-30`)).available, 68500);
+  await ok(boss, 'PUT', `${co(A)}/settings`, { minReserve: 0 });
   await no(403, /Super Admin/, admin, 'POST', `${co(A)}/distributions`, { upTo: '2026-06-30' });
   await ok(boss, 'POST', `${co(A)}/distributions`, { upTo: '2026-06-30' });
+  await ok(boss, 'PUT', `${co(A)}/settings`, { minReserve: 40000 });
   const ask = (memberId, amount) => ok(admin, 'POST', `${co(A)}/withdrawals`, { memberId, bankAccountId: bank, amount });
   const act = (user, id, a, b = {}) => [user, 'POST', `${co(A)}/withdrawals/${id}/${a}`, b];
   const own = await ask(ym, 1000);
@@ -283,7 +287,9 @@ test('add member: contact, share out of the company part, same-day changes', asy
   assert.deepEqual(await shares(), { Company: 36.667, 'Api Sagar': 33.333, Asha: 30 });
   await ok(boss, 'POST', `${co(B)}/shares`, { effectiveFrom: '2026-04-01', shares: [{ memberId: null, percent: 50 }, { memberId, percent: 50 }] });
   assert.deepEqual(await shares(), { Company: 50, Asha: 50 });
+  await ok(boss, 'PUT', `${co(B)}/settings`, { minReserve: 0 });
   assert.deepEqual((await ok(boss, 'GET', `${co(B)}/distributions/preview?upTo=2026-07-31`)).lines.map((l) => [l.name, l.amount]), [['Company', 350], ['Asha', 350]]);
+  await ok(boss, 'PUT', `${co(B)}/settings`, { minReserve: 40000 });
   const find = async (who) => (await see('setup', who)).members.find((m) => m.memberId === memberId);
   assert.deepEqual([(await find(boss)).phone, (await find(boss)).email], ['9876543210', 'asha@example.com']);
   assert.equal((await find(admin)).phone, undefined);

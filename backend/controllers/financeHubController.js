@@ -81,7 +81,9 @@ exports.me = handle(async (req) => {
     const { members: [x] } = await H.members([c], pos, m.memberId), line = rule?.lines.find((l) => l.memberId === m.memberId);
     return { companyId: c.companyId, company: c.name, percent: line ? Number(line.percent) : 0, earned: x.earned, waiting: x.waiting, withdrawn: x.withdrawn, reimbursed: x.reimbursed, left: x.left, reimbursementDue: x.reimbursementDue };
   }));
-  return { name: m.name, companies: rows, total: H.addUp(rows.map(({ companyId, company, percent, ...x }) => x)), withdrawals: (await H.withdrawals(cos, { memberId: m.memberId })).map(({ reason, bankAccountId, account, ...w }) => w) };
+  // The companies together, as on the Overview
+  const { members: [both] } = await H.members(cos, await H.positions(cos, { from: '1900-01-01', to: '9999-12-31' }), m.memberId);
+  return { name: m.name, companies: rows, total: { ...H.addUp(rows.map(({ companyId, company, percent, ...x }) => x)), waiting: both.waiting }, withdrawals: (await H.withdrawals(cos, { memberId: m.memberId })).map(({ reason, bankAccountId, account, ...w }) => w) };
 });
 
 // ── Invoices and payments ────────────────────────────────────

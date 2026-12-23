@@ -17,22 +17,21 @@ export function useMoney(companies: any[], members: any[], company: any) {
   const free = r2(bank - gst - bills - owed - hold);
 
   // Profit is also one sum, so a loss in one company comes off the profit of the other
-  const income = add((c) => c.now.income), spent = add((c) => c.now.expense), profit = r2(income - spent), toShare = add((c) => c.now.distributable);
+  const income = add((c) => c.now.income), spent = add((c) => c.now.expense), profit = r2(income - spent);
   const pct = (c: any, id: string | null) => h.company(c?.companyId)?.shares.find((s: any) => (s.memberId || null) === id)?.percent || 0;
   const people = members.filter((m) => m.isActive || m.withdrawn || m.earned), same = [null, ...people.map((m) => m.memberId)].every((id) => list.every((c) => pct(c, id) === pct(list[0], id)));
-  const part = (id: string | null, waiting: number) => (same ? r2(Math.max(0, toShare) * pct(list[0], id) / 100) : waiting);
-  const shares = people.map((m) => { const share = r2(m.earned + part(m.memberId, m.waiting)); return { id: m.memberId, name: m.name, pct: same ? `${pct(list[0], m.memberId)}%` : '', share, taken: m.withdrawn, left: r2(share - m.withdrawn) }; }).filter((m) => m.share || m.taken);
+  const shares = people.map((m) => { const share = r2(m.earned + m.waiting); return { id: m.memberId, name: m.name, pct: same ? `${pct(list[0], m.memberId)}%` : '', share, taken: m.withdrawn, left: r2(share - m.withdrawn) }; }).filter((m) => m.share || m.taken || parseFloat(m.pct) > 0);
 
   // Whatever the members do not get is the company's, and so is a loss
-  const all = r2(toShare + (company?.earned || 0) + add0(people, (m) => m.earned)), out = add0(people, (m) => m.withdrawn), own = r2(all - add0(shares, (m) => m.share));
+  const all = r2((company?.toShare || 0) + (company?.earned || 0) + add0(people, (m) => m.earned)), out = add0(people, (m) => m.withdrawn), own = r2(all - add0(shares, (m) => m.share));
   const everyone = [...shares, { id: 'company', name: 'Company', pct: same ? `${r2(100 - add0(people, (m) => pct(list[0], m.memberId)))}%` : '', share: own, taken: 0, left: own }];
   const give = everyone.filter((m) => m.left > 0), back = everyone.filter((m) => m.left < 0);
-  const inHand = r2(bank - gst - bills - owed);
-  return { h, list, both, moved, bank, gst, bills, owed, hold, free, income, spent, profit, all, out, everyone, give, back, inHand };
+  const inHand = r2(bank - gst - bills - owed), held = company?.held || 0;
+  return { h, list, both, moved, bank, gst, bills, owed, hold, free, income, spent, profit, held, all, out, everyone, give, back, inHand };
 }
 
 export function Cash({ companies, members, company, to }: { companies: any[]; members: any[]; company: any; to: string }) {
-  const { h, list, both, moved, bank, gst, bills, owed, free, income, spent, profit, all, out, everyone, give, back, inHand } = useMoney(companies, members, company);
+  const { h, list, both, moved, bank, gst, bills, owed, free, income, spent, profit, held, all, out, everyone, give, back, inHand } = useMoney(companies, members, company);
   if (!list.length) return null;
   return (
     <Card title="Money in the bank and free to use" sub={`${both ? `${list.map((c) => short(c.name)).join(' and ')} together, as` : 'As'} on ${date(to, true)}`}>
@@ -53,7 +52,7 @@ export function Cash({ companies, members, company, to }: { companies: any[]; me
         </div>
         <div className="fh-cash">
           <h2>Profit{both && ', both companies together'.replace('both', list.length > 2 ? 'all' : 'both')}</h2>
-          <Rows rows={[['Payments received and TDS, without GST', income], ['Expenses', -spent], ['Profit', profit, true]]} />
+          <Rows rows={[['Payments received and TDS, without GST', income], ['Expenses', -spent], ['Profit', profit, true], held > 0 && ['Hold, not shared', -held], held > 0 && ['Profit to share', all, true]]} />
           <Table id={(m) => m.id} rows={everyone} foot={['Total', money(all), money(out)]} cols={[['Whose', (m) => <>{m.name}{m.pct && <small>{m.pct} of the profit</small>}</>], ['Share', (m) => amount(m.share), true], ['Already taken', (m) => amount(m.taken), true]]} />
           <h2 style={{ marginTop: 20 }}>Still to be given</h2>
           <Rows rows={[...give.map((m) => [`To give to ${m.id === 'company' ? 'the company' : m.name}`, m.left]), give.length > 1 && ['Total to give', add0(give, (m) => m.left), true], ...back.map((m) => [m.id === 'company' ? 'The company is in loss' : `${m.name} has taken extra, to give back`, m.left]), ['Money there is now, after GST and bills', inHand, true]]} />

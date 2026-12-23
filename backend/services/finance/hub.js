@@ -4,7 +4,7 @@ const { Prisma } = require('@prisma/client');
 const prisma = require('../../lib/prisma');
 const { FinanceError, paise } = require('./money');
 const { day } = require('./ledger');
-const { position, NEWEST_SPLIT } = require('./profit');
+const { position, toShare, NEWEST_SPLIT } = require('./profit');
 
 const iso = (d) => (d ? new Date(d).toISOString().slice(0, 10) : null);
 // "Today" is the business day in India, whatever the server's clock is set to
@@ -147,18 +147,21 @@ async function members(cos, pos, memberId) {
     prisma.finWithdrawal.findMany({ where: { companyId: { in: ids(cos) }, status: 'PAID' }, orderBy: { paidOn: 'desc' } }),
     Promise.all(cos.map((c) => currentRule(c.companyId))),
   ]);
-  // Profit made but not distributed yet, at today's split: shown apart from what is already earned
-  const waiting = (id) => cos.reduce((a, c, i) => {
-    const left = pos.find((p) => p.companyId === c.companyId)?.now.distributable || 0, line = rules[i]?.lines.find((l) => (l.memberId || null) === id);
-    return a + (left > 0 && line ? Math.round(paise(left) * num(line.percent) / 100) : 0);
-  }, 0) / 100;
+  // Profit made but not distributed yet, less the holding amount, at today's split: shown apart from
+  // what is already earned. With one split for every company they are shared as one sum, so a loss or a
+  // holding amount one company cannot cover comes off the profit of the other.
+  const live = cos.map((c, i) => ({ now: pos.find((p) => p.companyId === c.companyId)?.now, lines: rules[i]?.lines || [], on: c.startDate !== null })).filter((c) => c.on && c.now);
+  const pct = (c, id) => num(c.lines.find((l) => (l.memberId || null) === id)?.percent), everyone = [...new Set(live.flatMap((c) => c.lines.map((l) => l.memberId || null)))];
+  const one = everyone.every((id) => live.every((c) => pct(c, id) === pct(live[0], id))), made = sum(live, (c) => c.now.distributable);
+  const pools = one && live.length ? [[live[0], toShare(paise(made), paise(sum(live, (c) => c.now.reserve)))]] : live.map((c) => [c, paise(c.now.toShare)]);
+  const share = pools.reduce((a, [, p]) => a + p, 0), waiting = (id) => pools.reduce((a, [c, p]) => a + (p > 0 ? Math.round(p * pct(c, id) / 100) : 0), 0) / 100;
   const total = addUp(pos.map((p) => p.now));
   const list = people.map((m) => ({
     memberId: m.memberId, name: m.name, isActive: m.isActive, login: m.user, earned: sum(earned.filter((l) => l.memberId === m.memberId), (l) => l.amount), waiting: waiting(m.memberId),
     withdrawn: sum(paid.filter((w) => w.memberId === m.memberId && w.kind === 'PROFIT'), (w) => w.amount), reimbursed: sum(paid.filter((w) => w.memberId === m.memberId && w.kind === 'REIMBURSEMENT'), (w) => w.amount),
     left: total.memberProfit?.[m.memberId] || 0, reimbursementDue: total.memberReimbursement?.[m.memberId] || 0, lastWithdrawal: iso(paid.find((w) => w.memberId === m.memberId)?.paidOn),
   }));
-  return { members: list, company: { earned: sum(earned.filter((l) => !l.memberId), (l) => l.amount), waiting: waiting(null) } };
+  return { members: list, company: { earned: sum(earned.filter((l) => !l.memberId), (l) => l.amount), waiting: waiting(null), held: (paise(made) - share) / 100, toShare: share / 100 } };
 }
 
 const currentRule = (companyId, at = today()) => prisma.finShareRule.findFirst({ where: { companyId, effectiveFrom: { lte: day(at) } }, orderBy: NEWEST_SPLIT, include: { lines: { include: { member: { select: { name: true } } } } } });
