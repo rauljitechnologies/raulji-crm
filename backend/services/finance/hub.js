@@ -183,7 +183,7 @@ async function overview(user, q) {
   ].sort((a, b) => (a.kind === 'OVERDUE' ? 0 : 1) - (b.kind === 'OVERDUE' ? 0 : 1) || String(a.due || '9').localeCompare(String(b.due || '9')));
   return {
     range: r, companies: cos.map((c) => ({ ...c, ...pos.find((p) => p.companyId === c.companyId) })), total: { now: addUp(pos.map((p) => p.now)), period: addUp(pos.map((p) => p.period)) }, months,
-    billing: { billed: sum(posted.filter((i) => inRange(i.date, r)), (i) => i.total), received: sum(receipts, (x) => x.bankAmount), deductions: sum(receipts, (x) => (paise(x.charges) + paise(x.discount) + paise(x.other)) / 100), gstCollected: sum(receipts, (x) => (paise(x.settled) - paise(x.taxablePart)) / 100) },
+    billing: { taxable: sum(posted.filter((i) => inRange(i.date, r)), (i) => i.taxable), gst: sum(posted.filter((i) => inRange(i.date, r)), (i) => i.gst), billed: sum(posted.filter((i) => inRange(i.date, r)), (i) => i.total), received: sum(receipts, (x) => x.bankAmount), deductions: sum(receipts, (x) => (paise(x.charges) + paise(x.discount) + paise(x.other)) / 100), gstCollected: sum(receipts, (x) => (paise(x.settled) - paise(x.taxablePart)) / 100) },
     tds: { deducted: sum(receipts, (x) => x.tds), verified: sum(receipts.filter((x) => x.tdsStatus === 'VERIFIED'), (x) => x.tds), pending: sum(receipts.filter((x) => x.tds && x.tdsStatus === 'PENDING'), (x) => x.tds) },
     ...people, attention: attention.slice(0, 12), waiting: { invoices: waiting.invoices.length, expenses: waiting.expenses.length },
     pendingWithdrawals: sum(asks.filter((w) => ['REQUESTED', 'APPROVED'].includes(w.status)), (w) => w.amount),
