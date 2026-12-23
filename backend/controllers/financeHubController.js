@@ -7,7 +7,6 @@ const R = require('../services/finance/records');
 const F = require('../services/finance/profit');
 const H = require('../services/finance/hub');
 const B = require('../services/finance/bankMatch');
-const bridge = require('../services/finance/bridge');
 const reports = require('../services/finance/reports');
 const { TYPES } = require('../services/finance/exportFile');
 
@@ -36,14 +35,13 @@ exports.overview = handle((req) => H.overview(req.user, req.query));
 exports.tax = handle((req) => H.tax(req.user, req.query));
 exports.profit = handle((req) => H.profit(req.user, req.query));
 exports.bank = handle((req) => H.bank(req.user, req.query));
-exports.invoices = handle(async (req) => H.invoices(await H.companiesFor(req.user, req.query.companyId), req.query));
+exports.invoices = handle(async (req) => H.invoices(await H.companiesFor(req.user, req.query.companyId), req.query, { all: true }));
 exports.expenses = handle(async (req) => {
   const cos = await H.companiesFor(req.user, req.query.companyId), r = H.range(req.query);
   const [rows, all] = await Promise.all([H.expenses(cos, r, { category: req.query.category }), H.members(cos, await H.positions(cos, r))]);
   return { range: r, expenses: rows, reimbursements: all.members.filter((m) => m.reimbursementDue > 0).map((m) => ({ memberId: m.memberId, name: m.name, amount: m.reimbursementDue })) };
 });
 exports.entries = handle(async (req) => H.entries(await H.companiesFor(req.user, req.query.companyId), H.range(req.query)));
-exports.waiting = handle(async (req) => H.waitingToPost(await H.companiesFor(req.user, req.query.companyId)));
 
 const DEFAULT_CATEGORIES = { INCOME: ['Services', 'Software', 'Consulting', 'Other income'], EXPENSE: ['RENT', 'SALARY', 'SOFTWARE', 'TRAVEL', 'VENDOR', 'UTILITIES', 'TAX', 'MARKETING', 'OTHER'] };
 const DEFAULT_SECTIONS = [{ name: '194J', rate: 10 }, { name: '194C', rate: 2 }, { name: '194I', rate: 10 }, { name: '194H', rate: 2 }];
@@ -82,17 +80,8 @@ exports.me = handle(async (req) => {
 });
 
 // ── Invoices and payments ────────────────────────────────────
-exports.issueInvoice = handle(async (req, c, u) => { await R.issueInvoice(c, req.params.id, u); });
 exports.importInvoice = handle(async (req, c, u) => { await R.importInvoice(c, req.params.id, req.body, u); });
-exports.cancelInvoice = handle(async (req, c, u) => {
-  const inv = need(await prisma.invoice.findFirst({ where: { invoiceId: req.params.id, companyId: c } }), 'Invoice not found.'), reason = need(text(req.body.reason, 500), 'A reason is required.');
-  if (inv.status === 'CANCELLED') throw new FinanceError('This invoice is already cancelled.');
-  if (await bridge.cancelInvoice(inv, req.user, { date: req.body.date, reason })) return;
-  await prisma.$transaction(async (tx) => {   // never reached the accounts
-    await tx.invoice.update({ where: { invoiceId: inv.invoiceId }, data: { status: 'CANCELLED' } });
-    await audit(tx, { companyId: c, userId: u, action: 'CANCEL', entity: 'INVOICE', entityId: inv.invoiceId, reason });
-  });
-});
+exports.removeInvoice = handle(async (req, c, u) => { await P.reverseInvoice(c, req.params.id, { reason: req.body.reason }, u); });
 exports.recordReceipt = handle(async (req, c, u) => ({ receiptId: (await P.recordReceipt(c, req.params.id, req.body, u)).receiptId }));
 exports.reverseReceipt = handle(async (req, c, u) => { await P.reverseReceipt(c, req.params.id, { date: req.body.date || H.today(), reason: req.body.reason }, u); });
 exports.updateTds = handle((req, c, u) => withCompany(c, async (tx) => {
@@ -107,7 +96,6 @@ exports.updateTds = handle((req, c, u) => withCompany(c, async (tx) => {
 // ── Expenses, entries, GST ───────────────────────────────────
 const back = (req) => ({ date: req.body.date || H.today(), reason: req.body.reason });
 exports.createExpense = handle(async (req, c, u) => ({ expenseId: (await R.createExpense(c, req.body, u)).expenseId }));
-exports.postExpense = handle(async (req, c, u) => { await P.postExpense(c, req.params.id, req.body, u); });
 exports.payExpense = handle(async (req, c, u) => { await P.payExpense(c, req.params.id, req.body, u); });
 exports.reverseExpense = handle(async (req, c, u) => { await P.reverseExpense(c, req.params.id, back(req), u); });
 exports.createEntry = handle(async (req, c, u) => ({ entryId: (await P.createEntry(c, req.body, u)).entryId }));
@@ -207,7 +195,7 @@ exports.auditLog = handle(async (req) => {
 
 // ── Attachments (payment proofs, bills) ──────────────────────
 const MIME = { 'application/pdf': (b) => b.slice(0, 5).toString('latin1') === '%PDF-', 'image/jpeg': (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff, 'image/png': (b) => b.slice(0, 8).toString('hex') === '89504e470d0a1a0a', 'image/webp': (b) => b.slice(0, 4).toString('latin1') === 'RIFF' && b.slice(8, 12).toString('latin1') === 'WEBP' };
-const OWNER = { RECEIPT: ['finReceipt', 'receiptId'], EXPENSE: ['expense', 'expenseId'], ENTRY: ['finEntry', 'entryId'], WITHDRAWAL: ['finWithdrawal', 'withdrawalId'] };
+const OWNER = { RECEIPT: ['finReceipt', 'receiptId'], EXPENSE: ['finExpense', 'expenseId'], ENTRY: ['finEntry', 'entryId'], WITHDRAWAL: ['finWithdrawal', 'withdrawalId'] };
 exports.attach = handle(async (req, c, u) => {
   const { entityType, entityId, mimeType } = req.body, [model, key] = Object.hasOwn(OWNER, entityType) ? OWNER[entityType] : [];
   need(model && await prisma[model].findFirst({ where: { [key]: String(entityId), companyId: c }, select: { [key]: true } }), 'Record not found.');

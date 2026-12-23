@@ -33,7 +33,7 @@ async function invoice(c, taxable, { gst = 18, date = D, posted = true, status =
 }
 const receive = (c, i, b) => P.recordReceipt(c.id, i.invoiceId, { date: D, bankAccountId: c.bank, ...b }, U);
 async function expense(c, amount, { gst = 0, date = D, ...detail } = {}) {
-  const e = await prisma.expense.create({ data: { companyId: c.id, date: new Date(date), category: 'OTHER', description: 'Expense', amount, gstAmount: gst, status: 'PENDING' } });
+  const e = await prisma.finExpense.create({ data: { companyId: c.id, date: new Date(date), category: 'OTHER', description: 'Expense', amount, gstAmount: gst } });
   await P.postExpense(c.id, e.expenseId, 'pending' in detail ? {} : { bankAccountId: detail.paidByMemberId ? undefined : c.bank, ...detail }, U);
   return e;
 }
@@ -77,16 +77,14 @@ test('partial payments: status, outstanding, TDS and exact taxable split', async
   assert.equal((await pos(c)).cashProfit, 0);
   assert.equal((await pos(c)).accrualProfit, R(100000));
   await receive(c, i, { bankAmount: 32400, tdsAmount: 3000, reference: 'N1' });
-  let row = await prisma.invoice.findUnique({ where: { invoiceId: i.invoiceId } });
-  assert.deepEqual([row.status, row.paidAmount, row.tdsAmount], ['PARTIAL', 32400, 3000]);
   assert.equal((await pos(c)).income, R(30000));
   await fails(receive(c, i, { bankAmount: 90000, reference: 'N2' }), /outstanding/);
   await receive(c, i, { bankAmount: 33333.33, reference: 'N3' });
   await receive(c, i, { bankAmount: 49266.67, reference: 'N4' });
   const p = await pos(c);
   assert.deepEqual([p.income, p.incomePending, p.receivable], [R(100000), 0, 0]);
-  row = await prisma.invoice.findUnique({ where: { invoiceId: i.invoiceId } });
-  assert.equal(row.status, 'PAID');
+  const row = await prisma.invoice.findUnique({ where: { invoiceId: i.invoiceId } });
+  assert.deepEqual([row.status, row.paidAmount, row.tdsAmount], ['SENT', null, null]);  // the CRM's invoice is left alone
 });
 
 test('bank charges, discount and other deductions reduce profit, not GST', async () => {
@@ -117,7 +115,6 @@ test('reversing a payment restores the invoice; history stays', async () => {
   await fails(P.reverseReceipt(c.id, a.receiptId, { date: D, reason: 'again' }, U), /not found/);
   const p = await pos(c);
   assert.deepEqual([p.bank, p.income, p.receivable], [0, 0, R(1180)]);
-  assert.equal((await prisma.invoice.findUnique({ where: { invoiceId: i.invoiceId } })).status, 'SENT');
   assert.equal(await prisma.finJournal.count({ where: { companyId: c.id } }), 5);
   await receive(c, i, { bankAmount: 500, reference: 'A' });  // the reference is free again
 });
@@ -140,10 +137,10 @@ test('expenses: input credit, pending bills, members paying personally', async (
   assert.equal((await pos(c)).reimbursements, 0);
 });
 
-test('an amount edited on the old screens after posting is caught', async () => {
+test('an amount edited in the CRM reaches the hub only when picked again', async () => {
   const c = await company(), i = await invoice(c, 1000);
   await prisma.invoice.update({ where: { invoiceId: i.invoiceId }, data: { subtotal: 2000, totalGst: 360, grandTotal: 2360 } });
-  await fails(receive(c, i, { bankAmount: 100 }), /edited after posting/);
+  await fails(receive(c, i, { bankAmount: 1181 }), /1,180 is outstanding/);
   await P.reverseInvoice(c.id, i.invoiceId, { date: D, reason: 'Amount changed' }, U);
   await P.postInvoice(c.id, i.invoiceId, U);
   assert.equal((await pos(c)).receivable, R(2360));

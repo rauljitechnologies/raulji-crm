@@ -190,7 +190,7 @@ router.get(   '/companies/:companyId/payslips/:id/pdf',         ...authAdmin, pa
 // Reads take ?companyId= (or ALL) and are limited to the companies of the login.
 router.get('/finance-hub/me', authenticate, hub.me);   // a member's own statement
 const hubAll = [authenticate, requireRole(['SUPER_ADMIN', 'ADMIN'])];
-for (const k of ['setup', 'overview', 'invoices', 'expenses', 'entries', 'tax', 'profit', 'bank', 'waiting'])
+for (const k of ['setup', 'overview', 'invoices', 'expenses', 'entries', 'tax', 'profit', 'bank'])
   router.get(`/finance-hub/${k}`, ...hubAll, hub[k]);
 router.get( '/finance-hub/audit',         ...hubAll, hub.auditLog);
 router.get( '/finance-hub/reports',       ...hubAll, hub.reportList);
@@ -199,14 +199,12 @@ router.post('/finance-hub/members',       ...hubAll, hub.saveMember);
 router.put( '/finance-hub/members/:id',   ...hubAll, hub.saveMember);
 
 const FH = '/companies/:companyId/finance-hub';
-router.post(`${FH}/invoices/:id/issue`,          ...authAdmin, hub.issueInvoice);
 router.post(`${FH}/invoices/:id/import`,         ...authAdmin, hub.importInvoice);
-router.post(`${FH}/invoices/:id/cancel`,         ...authAdmin, hub.cancelInvoice);
+router.post(`${FH}/invoices/:id/remove`,         ...authAdmin, hub.removeInvoice);
 router.post(`${FH}/invoices/:id/receipts`,       ...authAdmin, hub.recordReceipt);
 router.post(`${FH}/receipts/:id/reverse`,        ...authAdmin, hub.reverseReceipt);
 router.put( `${FH}/receipts/:id/tds`,            ...authAdmin, hub.updateTds);
 router.post(`${FH}/expenses`,                    ...authAdmin, hub.createExpense);
-router.post(`${FH}/expenses/:id/post`,           ...authAdmin, hub.postExpense);
 router.post(`${FH}/expenses/:id/pay`,            ...authAdmin, hub.payExpense);
 router.post(`${FH}/expenses/:id/reverse`,        ...authAdmin, hub.reverseExpense);
 router.post(`${FH}/entries`,                     ...authAdmin, hub.createEntry);

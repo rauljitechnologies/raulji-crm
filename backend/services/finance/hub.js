@@ -80,7 +80,8 @@ function gstTypeOf(inv, companyGst) {
   return companyGst && inv.clientGst && companyGst.slice(0, 2) === inv.clientGst.slice(0, 2) ? 'CGST_SGST' : 'IGST';
 }
 
-async function invoices(cos, { status, search } = {}, extra = {}) {
+// The invoices in the accounts. `all` adds the CRM's others, as something to pick from.
+async function invoices(cos, { status, search } = {}, { all = false, ...extra } = {}) {
   if (!cos.length) return [];
   const [rows, posted] = await Promise.all([
     prisma.invoice.findMany({
@@ -91,15 +92,16 @@ async function invoices(cos, { status, search } = {}, extra = {}) {
     postedIds('INVOICE', ids(cos)),
   ]);
   const co = Object.fromEntries(cos.map((c) => [c.companyId, c])), now = today();
-  const out = rows.map((i) => {
+  const out = rows.filter((i) => all || posted.has(i.invoiceId)).map((row) => {
+    const i = posted.has(row.invoiceId) ? { ...row, ...row.finDetail?.bill } : row;
     const live = i.finReceipts.filter((r) => r.status === 'POSTED'), isPosted = posted.has(i.invoiceId), total = paise(i.subtotal) + paise(i.totalGst);
-    const settled = isPosted ? live.reduce((a, r) => a + paise(r.settled), 0) : paise(i.paidAmount) + paise(i.tdsAmount), dead = ['CANCELLED', 'DRAFT'].includes(i.status);
+    const settled = isPosted ? live.reduce((a, r) => a + paise(r.settled), 0) : 0, dead = !isPosted && ['CANCELLED', 'DRAFT'].includes(i.status);
     const outstanding = dead ? 0 : Math.max(0, total - settled);
     return {
       invoiceId: i.invoiceId, companyId: i.companyId, company: co[i.companyId].name, number: i.invoiceNumber, client: i.clientName, clientGst: i.clientGst, project: i.finDetail?.project || null,
-      description: i.items?.[0]?.description || '', date: iso(i.invoiceDate), dueDate: iso(i.dueDate), taxable: i.subtotal, gst: i.totalGst, total: total / 100, gstType: gstTypeOf(i, co[i.companyId].gst),
-      settled: settled / 100, received: isPosted ? sum(live, (r) => r.bankAmount) : num(i.paidAmount), tds: isPosted ? sum(live, (r) => r.tdsAmount) : num(i.tdsAmount), outstanding: outstanding / 100, posted: isPosted, currency: i.currency,
-      status: dead ? i.status : outstanding === 0 ? 'PAID' : iso(i.dueDate) < now ? 'OVERDUE' : settled ? 'PARTIAL' : 'PENDING',
+      description: i.description ?? (i.items?.[0]?.description || ''), date: iso(i.invoiceDate), dueDate: iso(i.dueDate), taxable: i.subtotal, gst: i.totalGst, total: total / 100, gstType: gstTypeOf(i, co[i.companyId].gst),
+      settled: settled / 100, received: isPosted ? sum(live, (r) => r.bankAmount) : 0, tds: isPosted ? sum(live, (r) => r.tdsAmount) : 0, crmPaid: row.status === 'PAID', outstanding: outstanding / 100, posted: isPosted, currency: i.currency,
+      status: dead ? i.status : !isPosted ? 'NOT_ADDED' : outstanding === 0 ? 'PAID' : iso(i.dueDate) < now ? 'OVERDUE' : settled ? 'PARTIAL' : 'PENDING',
       receipts: i.finReceipts.map((r) => ({ receiptId: r.receiptId, date: iso(r.date), method: r.method, reference: r.reference, account: r.bankAccount.name, bankAmount: num(r.bankAmount), tds: num(r.tdsAmount), charges: num(r.bankCharges), discount: num(r.discount), other: num(r.otherDeductions), settled: num(r.settled), taxablePart: num(r.taxablePart), section: r.tdsSection, certificate: r.tdsCertificate, tdsStatus: r.tdsStatus, notes: r.notes, status: r.status })),
     };
   });
@@ -108,14 +110,14 @@ async function invoices(cos, { status, search } = {}, extra = {}) {
 
 async function expenses(cos, r, { category, memberId } = {}) {
   const [rows, posted] = await Promise.all([
-    prisma.expense.findMany({ where: { companyId: { in: ids(cos) }, status: { not: 'CANCELLED' }, ...(r && { date: { gte: day(r.from), lt: new Date(day(r.to).getTime() + 86400000) } }), ...(category && { category }), ...(memberId && { finDetail: { paidByMemberId: memberId } }) }, orderBy: { date: 'desc' }, include: { finDetail: { include: { paidByMember: true, bankAccount: true } } } }),
+    prisma.finExpense.findMany({ where: { companyId: { in: ids(cos) }, finDetail: { is: { status: { not: 'REVERSED' } } }, ...(r && { date: { gte: day(r.from), lt: new Date(day(r.to).getTime() + 86400000) } }), ...(category && { category }), ...(memberId && { AND: { finDetail: { is: { paidByMemberId: memberId } } } }) }, orderBy: { date: 'desc' }, include: { finDetail: { include: { paidByMember: true, bankAccount: true } } } }),
     postedIds('EXPENSE', ids(cos)),
   ]);
   const co = Object.fromEntries(cos.map((c) => [c.companyId, c.name]));
   return rows.map((e) => { const d = e.finDetail; return {
     expenseId: e.expenseId, companyId: e.companyId, company: co[e.companyId], date: iso(e.date), description: e.description, category: e.category, vendor: d?.vendor || null, vendorInvoiceNo: d?.vendorInvoiceNo || null,
-    base: e.amount, gst: e.gstAmount, total: (paise(e.amount) + paise(e.gstAmount)) / 100, itc: d?.itcEligible ? e.gstAmount : 0, cost: d?.itcEligible ? e.amount : (paise(e.amount) + paise(e.gstAmount)) / 100,
-    paidBy: d?.paidByMember?.name || d?.bankAccount?.name || null, status: d?.status || e.status, dueDate: iso(e.dueDate), paidOn: iso(d?.paidOn), posted: posted.has(e.expenseId),
+    base: num(e.amount), gst: num(e.gstAmount), total: (paise(e.amount) + paise(e.gstAmount)) / 100, itc: d?.itcEligible ? num(e.gstAmount) : 0, cost: d?.itcEligible ? num(e.amount) : (paise(e.amount) + paise(e.gstAmount)) / 100,
+    paidBy: d?.paidByMember?.name || d?.bankAccount?.name || null, status: d?.status, dueDate: iso(e.dueDate), paidOn: iso(d?.paidOn), posted: posted.has(e.expenseId),
   }; });
 }
 
@@ -156,22 +158,10 @@ async function withdrawals(cos, { memberId, r } = {}) {
     .map((w) => ({ withdrawalId: w.withdrawalId, companyId: w.companyId, company: co[w.companyId], memberId: w.memberId, member: w.member.name, kind: w.kind, amount: num(w.amount), account: w.bankAccount.name, bankAccountId: w.bankAccountId, status: w.status, reference: w.reference, reason: w.overrideReason, requestedOn: iso(w.createdAt), paidOn: iso(w.paidOn) }));
 }
 
-// CRM records from the start date onwards that are not in the accounts yet
-async function waitingToPost(cos) {
-  const live = cos.filter((c) => c.startDate);
-  if (!live.length) return { invoices: [], expenses: [] };
-  const start = Object.fromEntries(live.map((c) => [c.companyId, c.startDate]));
-  const [inv, exp] = await Promise.all([invoices(live), expenses(live)]);
-  return {
-    invoices: inv.filter((i) => !i.posted && !['DRAFT', 'CANCELLED'].includes(i.status) && (i.date >= start[i.companyId] || i.outstanding > 0)).map(({ receipts, ...i }) => i),
-    expenses: exp.filter((e) => !e.posted && e.date >= start[e.companyId]),
-  };
-}
-
 async function overview(user, q) {
   const cos = await companiesFor(user, q.companyId), r = range(q);
   if (!cos.length) return { range: r, companies: [], total: null, months: [], attention: [], recent: [], members: [], company: {} };
-  const [pos, months, inv, exp, waiting, asks, recent] = await Promise.all([positions(cos, r), byMonth(ids(cos), r), invoices(cos), expenses(cos), waitingToPost(cos), withdrawals(cos),
+  const [pos, months, inv, exp, asks, recent] = await Promise.all([positions(cos, r), byMonth(ids(cos), r), invoices(cos), expenses(cos), withdrawals(cos),
     prisma.finJournal.findMany({ where: { companyId: { in: ids(cos) }, lines: { some: { account: 'BANK' } } }, orderBy: [{ date: 'desc' }, { createdAt: 'desc' }], take: 8, include: { lines: { where: { account: 'BANK' }, include: { bankAccount: { select: { name: true } } } } } })]);
   const people = await members(cos, pos), posted = inv.filter((i) => i.posted), name = Object.fromEntries(cos.map((c) => [c.companyId, c.name]));
   const receipts = posted.flatMap((i) => i.receipts.filter((x) => x.status === 'POSTED' && inRange(x.date, r)));
@@ -185,7 +175,7 @@ async function overview(user, q) {
     range: r, companies: cos.map((c) => ({ ...c, ...pos.find((p) => p.companyId === c.companyId) })), total: { now: addUp(pos.map((p) => p.now)), period: addUp(pos.map((p) => p.period)) }, months,
     billing: { taxable: sum(posted.filter((i) => inRange(i.date, r)), (i) => i.taxable), gst: sum(posted.filter((i) => inRange(i.date, r)), (i) => i.gst), billed: sum(posted.filter((i) => inRange(i.date, r)), (i) => i.total), received: sum(receipts, (x) => x.bankAmount), deductions: sum(receipts, (x) => (paise(x.charges) + paise(x.discount) + paise(x.other)) / 100), gstCollected: sum(receipts, (x) => (paise(x.settled) - paise(x.taxablePart)) / 100) },
     tds: { deducted: sum(receipts, (x) => x.tds), verified: sum(receipts.filter((x) => x.tdsStatus === 'VERIFIED'), (x) => x.tds), pending: sum(receipts.filter((x) => x.tds && x.tdsStatus === 'PENDING'), (x) => x.tds) },
-    ...people, attention: attention.slice(0, 12), waiting: { invoices: waiting.invoices.length, expenses: waiting.expenses.length },
+    ...people, attention: attention.slice(0, 12),
     pendingWithdrawals: sum(asks.filter((w) => ['REQUESTED', 'APPROVED'].includes(w.status)), (w) => w.amount),
     recent: recent.map((j) => ({ journalId: j.journalId, date: iso(j.date), kind: j.kind, reversal: !!j.reversalOfId, memo: j.memo, company: name[j.companyId], account: j.lines.map((l) => l.bankAccount.name).join(' / '), amount: sum(j.lines, (l) => l.debit) - sum(j.lines, (l) => l.credit) })),
   };
@@ -244,4 +234,4 @@ async function reconciliation(companyId, bankAccountId) {
   return { account: { bankAccountId, name: acc.name }, book, statement: last ? last.balance : null, statementDate: last?.date || null, difference: last ? (paise(book) - paise(last.balance)) / 100 : null, ledger, txns };
 }
 
-module.exports = { gstTypeOf, iso, today, num, sum, range, ids, inRange, companiesFor, positions, addUp, byMonth, invoices, expenses, entries, members, currentRule, withdrawals, waitingToPost, overview, tax, profit, bank, reconciliation, GST_NAME };
+module.exports = { gstTypeOf, iso, today, num, sum, range, ids, inRange, companiesFor, positions, addUp, byMonth, invoices, expenses, entries, members, currentRule, withdrawals, overview, tax, profit, bank, reconciliation, GST_NAME };

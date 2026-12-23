@@ -43,7 +43,6 @@ export default function Overview() {
           <div className="fh-bar" aria-hidden style={{ marginTop: 18 }}>{parts.filter((x) => x[1] > 0).map(([l, v, c]) => <i key={l} style={{ flexGrow: v, background: c }} />)}</div>
           <div className="fh-key">{parts.map(([l, v, c]) => <div key={l}><span><i className="fh-dot" style={{ background: c }} />{l}</span><b>{money(v)}</b></div>)}</div>
         </Card>
-        {d.waiting.invoices + d.waiting.expenses > 0 && <Note tone="warn"><b>{d.waiting.invoices} invoices and {d.waiting.expenses} expenses from the CRM are not in these figures yet.</b> Add them from <Link href={`${ROOT}/invoices`}>Income &amp; invoices</Link> and <Link href={`${ROOT}/expenses`}>Expenses</Link>.</Note>}
         <div className="fh-kpis">{[['Income, without GST', income, accrual ? 'Billed' : 'Collected'], ['Expenses', expense, accrual ? 'Paid and pending' : 'Paid'], ['Net profit', accrual ? p.accrualProfit : p.cashProfit, 'Income less expenses'], ['Outstanding from clients', n.receivable, 'Including GST']].map(([l, v, s]) => <div key={l as string} className="fh-card fh-kpi"><span>{l}</span><b className={(v as number) < 0 ? 'fh-neg' : ''}>{money(v)}</b><small>{s}</small></div>)}</div>
         <div className="fh-grid">
           <Chart months={d.months} accrual={accrual} />

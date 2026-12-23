@@ -116,45 +116,46 @@ test('a CRM invoice picked in the hub: part payments, proof, limits', async () =
   assert.equal(t.tds.find((x) => x.receiptId === receiptId).tdsStatus, 'VERIFIED'); assert.equal(t.due, 18000);
 });
 
-test('old Invoices screen writes to the accounts', async () => {
-  const old = (m, id, path, b, user = admin) => [user, m, `/companies/${A}/invoices/${id}${path}`, b];
-  const item = (unitPrice) => [{ description: 'x', quantity: 1, unitPrice, gstPercent: 18 }];
-  const i = await ok(admin, 'POST', `/companies/${A}/invoices`, { clientName: 'Beta', invoiceDate: '2026-06-01', dueDate: '2026-06-30', items: item(10000) });
-  await ok(...old('POST', i.invoiceId, '/send', {}));
-  const owed = async () => (await see(`overview?companyId=${A}`)).total.now.receivable;
-  assert.equal(await owed(), 11800);
-  await ok(...old('PUT', i.invoiceId, '', { clientName: 'Beta Ltd', items: item(20000), status: 'SENT' }));
-  assert.equal(await owed(), 23600);
-  await no(409, /Mark as paid/, ...old('PUT', i.invoiceId, '', { status: 'PAID' }));
-  // the old dialog sends the running total each time
-  assert.equal((await ok(...old('PUT', i.invoiceId, '/mark-paid', { paidAmount: 10000, paymentDate: '2026-06-05' }))).status, 'PARTIAL');
-  const full = await ok(...old('PUT', i.invoiceId, '/mark-paid', { paidAmount: 21600, tdsAmount: 2000, paymentDate: '2026-06-09' }));
-  assert.deepEqual(full, { status: 'PAID', paidAmount: 21600, tdsAmount: 2000 });
-  assert.equal(await prisma.finReceipt.count({ where: { invoiceId: i.invoiceId } }), 2);
-  await no(409, /total received so far/, ...old('PUT', i.invoiceId, '/mark-paid', { paidAmount: 21600, tdsAmount: 2000 }));
-  await no(409, /Reverse them/, ...old('PUT', i.invoiceId, '', { items: item(1) }));
-  await no(409, /Reverse them/, ...old('DELETE', i.invoiceId, ''));
-  await ok(...old('POST', i.invoiceId, '/send', {}));
-  assert.equal((await prisma.invoice.findUnique({ where: { invoiceId: i.invoiceId } })).status, 'PAID');
-  const c = await ok(sagar, 'POST', `/companies/${A}/invoices`, { clientName: 'Gamma', invoiceDate: '2026-06-01', items: item(5000) });
-  await ok(...old('POST', c.invoiceId, '/send', {}, sagar));
-  await no(409, /Ask an admin/, ...old('DELETE', c.invoiceId, '', undefined, sagar));
-  await ok(...old('DELETE', c.invoiceId, ''));
-  assert.equal(await owed(), 0);
+test('the CRM and the hub never change each other', async () => {
+  const old = (m, id, path, b) => ok(admin, m, `/companies/${A}/invoices/${id}${path}`, b), crm = (id) => prisma.invoice.findUnique({ where: { invoiceId: id } });
+  const id = await crmInvoice(admin, A, { clientName: 'Beta', amount: 20000, invoiceDate: '2026-06-01', dueDate: '2026-06-30' }), before = await crm(id);
+  const row = async () => (await see(`invoices?companyId=${A}`)).find((i) => i.invoiceId === id), journals = () => prisma.finJournal.count({ where: { companyId: A } });
+  assert.deepEqual([(await row()).posted, (await row()).status, (await row()).taxable], [false, 'NOT_ADDED', 20000]);
+  await ok(admin, 'POST', `${co(A)}/invoices/${id}/import`, {});
+  await ok(admin, 'POST', `${co(A)}/invoices/${id}/receipts`, { bankAccountId: bank, date: '2026-06-09', bankAmount: 21600, tdsAmount: 2000 });
+  assert.equal((await row()).status, 'PAID');
+  assert.deepEqual(await crm(id), before);
+  // nothing done to the CRM's invoice reaches the hub
+  const n = await journals(), hub = await row();
+  await old('PUT', id, '', { clientName: 'Changed', items: [{ description: 'x', quantity: 1, unitPrice: 5, gstPercent: 18 }] });
+  await old('PUT', id, '/mark-paid', { paidAmount: 5, paymentDate: '2026-06-05' });
+  await old('DELETE', id, '');
+  assert.equal((await crm(id)).status, 'CANCELLED');
+  assert.equal(await journals(), n);
+  assert.deepEqual({ ...(await row()), crmPaid: hub.crmPaid }, hub);
+  // taking an invoice out of the hub leaves the CRM alone, and it can be picked again
+  const g = await crmInvoice(admin, A, { clientName: 'Gamma', amount: 5000, invoiceDate: '2026-06-01', dueDate: '2026-06-30' });
+  await ok(admin, 'POST', `${co(A)}/invoices/${g}/import`, {});
+  await no(400, /reason/, admin, 'POST', `${co(A)}/invoices/${g}/remove`, {});
+  await ok(admin, 'POST', `${co(A)}/invoices/${g}/remove`, { reason: 'Wrong one' });
+  assert.equal((await crm(g)).status, 'SENT');
+  await prisma.invoice.update({ where: { invoiceId: g }, data: { clientName: 'Gamma Ltd' } });
+  await ok(admin, 'POST', `${co(A)}/invoices/${g}/import`, {});
+  assert.equal((await see('invoices')).find((i) => i.invoiceId === g).client, 'Gamma Ltd');
+  await ok(admin, 'POST', `${co(A)}/invoices/${g}/remove`, { reason: 'Wrong one' });
+  assert.equal((await see(`overview?companyId=${A}`)).total.now.receivable, 0);
 });
 
-test('expenses: old entries wait for "paid by", posted ones are protected, reimbursement', async () => {
-  const e = await ok(admin, 'POST', `/companies/${A}/expenses`, { date: '2026-06-10', category: 'TRAVEL', description: 'Taxi', amount: 1500 });
-  assert.deepEqual((await see('waiting')).expenses.map((x) => x.description), ['Taxi']);
-  await ok(admin, 'POST', `${co(A)}/expenses/${e.expenseId}/post`, { paidByMemberId: sm });
-  assert.equal((await see('waiting')).expenses.length, 0);
-  await ok(admin, 'PUT', `/companies/${A}/expenses/${e.expenseId}`, { date: '2026-06-10', amount: 1500, gstPercent: null, notes: 'ok', status: 'PAID' });
-  await no(409, /reverse it in the Finance Hub/, admin, 'PUT', `/companies/${A}/expenses/${e.expenseId}`, { amount: 9 });
-  await no(409, /Finance Hub/, admin, 'DELETE', `/companies/${A}/expenses/${e.expenseId}`);
+test('hub expenses are its own, with reimbursement', async () => {
+  await ok(admin, 'POST', `/companies/${A}/expenses`, { date: '2026-06-10', category: 'TRAVEL', description: 'CRM taxi', amount: 900 });
+  const crm = await prisma.expense.count();
+  await ok(admin, 'POST', `${co(A)}/expenses`, { date: '2026-06-10', category: 'TRAVEL', description: 'Taxi', amount: 1500, paidByMemberId: sm });
   const bill = { date: '2026-06-12', category: 'SOFTWARE', description: 'Hosting', amount: 10000, gstPercent: 18, itcEligible: true, vendor: 'V', vendorInvoiceNo: '9', bankAccountId: bank };
   await ok(admin, 'POST', `${co(A)}/expenses`, bill);
   await no(409, /already recorded/, admin, 'POST', `${co(A)}/expenses`, bill);
+  assert.equal(await prisma.expense.count(), crm);
   const x = await see(`expenses?companyId=${A}`);
+  assert.deepEqual(x.expenses.map((e) => e.description).sort(), ['Hosting', 'Taxi']);
   assert.deepEqual(x.reimbursements.map((m) => m.amount), [1500]);
   assert.equal(x.expenses.find((r) => r.description === 'Hosting').cost, 10000);
 });
@@ -218,7 +219,8 @@ test('no bank account is ever asked for', async () => {
   const accounts = (await see('setup')).companies.find((x) => x.companyId === c).bankAccounts;
   assert.equal(accounts.length, 1);
   const i = await crmInvoice(boss, c, { clientName: 'Solo', amount: 1000, invoiceDate: '2026-05-01', dueDate: '2026-05-31' });
-  await ok(boss, 'PUT', `/companies/${c}/invoices/${i}/mark-paid`, { paidAmount: 1180, paymentDate: '2026-05-02' });
+  await ok(boss, 'POST', `${co(c)}/invoices/${i}/import`, {});
+  await ok(boss, 'POST', `${co(c)}/invoices/${i}/receipts`, { bankAccountId: accounts[0].bankAccountId, date: '2026-05-02', bankAmount: 1180 });
   assert.equal((await see(`overview?companyId=${c}`)).total.now.bank, 1180);
   await prisma.company.update({ where: { companyId: c }, data: { status: 'INACTIVE' } });
 });

@@ -55,17 +55,13 @@ function buildHtml(data, type, opts = {}) {
   const coStateCode     = gstinStateCode(co.gst);
   const clientStateCode = gstinStateCode(data.clientGst);
   // intra-state only when BOTH GSTINs present and state codes match
-  const chosen          = data.items?.[0]?.gstType; // set by the Finance Hub form
-  const isIntraState    = chosen ? chosen === 'CGST_SGST' : !!(coStateCode && clientStateCode && coStateCode === clientStateCode);
+  const isIntraState    = !!(coStateCode && clientStateCode && coStateCode === clientStateCode);
   const coStateName     = coStateCode     ? (STATE_NAMES[coStateCode]     || '') : '';
   const clientStateName = clientStateCode ? (STATE_NAMES[clientStateCode] || '') : '';
   const taxLabel        = isIntraState ? 'CGST + SGST' : 'IGST';
   // Detect if any items have GST (null gstPercent = No GST)
   const hasGst = (data.items || []).some(item => item.gstPercent !== null && item.gstPercent !== undefined);
   const lc     = hasGst ? 5 : 4; // label colspan in tfoot (cols before Discount+Amount)
-
-  // GST as charged when it is stored on the item, else worked out from the rate
-  const itemGst = (item, taxable) => Number.isFinite(item.gstAmount) ? item.gstAmount : Math.round(taxable * item.gstPercent / 100);
 
   // ── Logo cell ─────────────────────────────────────────────
   const logoCell = co.logo
@@ -84,7 +80,7 @@ function buildHtml(data, type, opts = {}) {
     const disc       = item.discount || 0;
     const after      = base - disc;
     const itemHasGst = item.gstPercent !== null && item.gstPercent !== undefined;
-    const gst        = itemHasGst ? itemGst(item, after) : 0;
+    const gst        = itemHasGst ? Math.round(after * item.gstPercent / 100) : 0;
     return `
       <tr style="background:${i % 2 === 0 ? '#fff' : '#f8fafc'}">
         <td style="padding:11px 14px;border-bottom:1px solid #f1f5f9;font-size:13px;color:#1e293b">${item.description || ''}</td>
@@ -108,7 +104,7 @@ function buildHtml(data, type, opts = {}) {
     if (!hsnMap[key]) hsnMap[key] = { hsn, desc: item.description || '', rate, taxable: 0, tax: 0 };
     const base = (item.quantity * (item.unitPrice || 0)) - (item.discount || 0);
     hsnMap[key].taxable += base;
-    hsnMap[key].tax     += itemGst(item, base);
+    hsnMap[key].tax     += Math.round(base * rate / 100);
   });
   const hsnEntries = Object.values(hsnMap);
   const totalTaxable = hsnEntries.reduce((s, e) => s + e.taxable, 0);

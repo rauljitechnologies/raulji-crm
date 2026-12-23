@@ -163,4 +163,6 @@ export function useFormCompany() {
   const co = h.active.find((c) => c.companyId === id) || first;
   return { co, setCo: setId, options: h.active.map((c) => [c.companyId, short(c.name)]) };
 }
+// What can be picked: sent invoices, except those settled before the accounts start
+export const canPick = (i: any, co: any) => !i.posted && !['DRAFT', 'CANCELLED'].includes(i.status) && !(co?.startDate && i.crmPaid && i.date < co.startDate);
 export const NeedSetup = () => <Note tone="warn">Set the accounts start date first. <a href="/dashboard/finance-hub/settings">Open finance settings</a></Note>;

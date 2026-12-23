@@ -60,6 +60,7 @@ model Company {
   finJournals      FinJournal[]
   finReceipts      FinReceipt[]
   finExpenses      FinExpenseDetail[]
+  finOwnExpenses   FinExpense[]
   finEntries       FinEntry[]
   finGstPeriods    FinGstPeriod[]
   finDistributions FinDistribution[]
@@ -700,7 +701,6 @@ model Expense {
   updatedAt   DateTime @updatedAt @map("updated_at")
   company     Company  @relation(fields: [companyId], references: [companyId])
   bankTxn     BankTransaction? @relation("ExpenseTxn")
-  finDetail       FinExpenseDetail?
 
   @@index([companyId, date])
   @@map("expenses")
@@ -1062,6 +1062,29 @@ model FinReceipt {
 }
 
 // Finance details for a row in the existing expenses table
+// The hub's own expenses, apart from the CRM's Expenses screen
+model FinExpense {
+  expenseId       String    @id @default(cuid()) @map("expense_id")
+  companyId       String    @map("company_id")
+  date            DateTime  @db.Date
+  category        String
+  description     String
+  amount          Decimal   @db.Decimal(14, 2) // before GST
+  gstAmount       Decimal   @default(0) @map("gst_amount") @db.Decimal(14, 2)
+  gstPercent      Decimal?  @map("gst_percent") @db.Decimal(6, 3)
+  payMode         String    @default("BANK") @map("pay_mode")
+  reference       String?
+  notes           String?
+  dueDate         DateTime? @map("due_date") @db.Date
+  createdByUserId String?   @map("created_by_user_id")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  company         Company   @relation(fields: [companyId], references: [companyId])
+  finDetail       FinExpenseDetail?
+
+  @@index([companyId, date])
+  @@map("fin_expenses")
+}
+
 model FinExpenseDetail {
   expenseId       String          @id @map("expense_id")
   companyId       String          @map("company_id")
@@ -1074,7 +1097,7 @@ model FinExpenseDetail {
   paidOn          DateTime?       @map("paid_on") @db.Date
   customValues    Json            @default("{}") @map("custom_values")
   company         Company         @relation(fields: [companyId], references: [companyId])
-  expense         Expense         @relation(fields: [expenseId], references: [expenseId])
+  expense         FinExpense      @relation(fields: [expenseId], references: [expenseId])
   paidByMember    FinMember?      @relation(fields: [paidByMemberId], references: [memberId])
   bankAccount     FinBankAccount? @relation(fields: [bankAccountId], references: [bankAccountId])
 
@@ -1217,6 +1240,7 @@ model FinInvoiceDetail {
   gstType      String   @default("CGST_SGST") @map("gst_type") // CGST_SGST / IGST / EXEMPT
   tdsPercent   Decimal? @map("tds_percent") @db.Decimal(6, 3)
   customValues Json     @default("{}") @map("custom_values")
+  bill         Json? // the invoice as it was when it was picked; later CRM edits do not reach the hub
   company      Company  @relation(fields: [companyId], references: [companyId])
   invoice      Invoice  @relation(fields: [invoiceId], references: [invoiceId])
 

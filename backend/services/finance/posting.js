@@ -2,6 +2,7 @@
 // Turns invoices, payments, expenses, transfers and custom entries into ledger postings.
 const { FinanceError, paise, nonNegative, positive, rupees, show } = require('./money');
 const { day, withCompany, dr, cr, post, reverse, standing, balances, audit } = require('./ledger');
+const { gstTypeOf } = require('./hub');
 
 const need = (v, message) => { if (!v) throw new FinanceError(message); return v; };
 const text = (v) => { const s = String(v ?? '').trim(); return s || null; };
@@ -37,20 +38,25 @@ async function transfer(companyId, { fromId, toId, amount, date, reference }, us
 }
 
 // ── Invoices ─────────────────────────────────────────────────
+// The CRM's invoice is only read when it is picked. Its bill is copied then, and from
+// that point the hub works from the copy; it never writes to the CRM's invoice.
+const iso = (d) => new Date(d).toISOString().slice(0, 10);
+const billOf = (i) => ({ invoiceNumber: i.invoiceNumber, clientName: i.clientName, clientGst: i.clientGst, invoiceDate: iso(i.invoiceDate), dueDate: iso(i.dueDate), subtotal: i.subtotal, totalGst: i.totalGst, grandTotal: i.grandTotal, description: i.items?.[0]?.description || '' });
+
 async function loadInvoice(tx, companyId, invoiceId) {
-  const inv = need(await tx.invoice.findFirst({ where: { invoiceId, companyId } }), 'Invoice not found.');
+  const row = need(await tx.invoice.findFirst({ where: { invoiceId, companyId }, include: { finDetail: true } }), 'Invoice not found.');
+  const inv = row.finDetail?.bill && (await standing(tx, 'INVOICE', invoiceId)).length ? { ...row, ...row.finDetail.bill } : row;
   if (inv.currency !== 'INR') throw new FinanceError('Only INR invoices can be posted.');
   return { inv, taxable: paise(inv.subtotal), gst: paise(inv.totalGst), total: paise(inv.subtotal) + paise(inv.totalGst) };
 }
 
-// The old invoice and expense screens can still edit amounts. Refuse to build on a
-// posting that no longer matches its record; reversing and posting again fixes it.
+// A posting must match the record it was made from
 async function postedAs(tx, sourceType, sourceId, account, expected) {
   const [j] = await standing(tx, sourceType, sourceId);
   if (!j) return false;
   const lines = await tx.finJournalLine.findMany({ where: { journalId: j.journalId, account } });
   if (Math.abs(lines.reduce((a, l) => a + paise(l.debit) - paise(l.credit), 0)) !== expected)
-    throw new FinanceError('The amount was edited after posting. Reverse it and post it again.', 'CHANGED');
+    throw new FinanceError('The amount does not match what was posted. Remove it and add it again.', 'CHANGED');
   return true;
 }
 
@@ -60,19 +66,21 @@ async function postInvoiceTx(tx, companyId, invoiceId, userId) {
   if (['DRAFT', 'CANCELLED'].includes(inv.status)) throw new FinanceError('Draft and cancelled invoices are not posted.');
   if (total <= 0 || total !== paise(inv.grandTotal)) throw new FinanceError('Invoice total does not equal taxable amount plus GST.');
   if ((await standing(tx, 'INVOICE', invoiceId)).length) throw new FinanceError('This invoice is already posted.', 'DUPLICATE');
+  const co = await tx.company.findUnique({ where: { companyId }, select: { gst: true } }), copy = { gstType: gstTypeOf({ ...inv, finDetail: null }, co.gst), bill: billOf(inv) };
+  await tx.finInvoiceDetail.upsert({ where: { invoiceId }, create: { invoiceId, companyId, ...copy }, update: copy });
   const j = await post(tx, { companyId, date: inv.invoiceDate, kind: 'INVOICE', sourceType: 'INVOICE', sourceId: invoiceId, memo: inv.invoiceNumber, userId, lines: [dr('RECEIVABLE', total), cr('INCOME_PENDING', taxable), cr('GST_OUTPUT', gst)] });
   await audit(tx, { companyId, userId, action: 'POST', entity: 'INVOICE', entityId: invoiceId, after: { taxable: rupees(taxable), gst: rupees(gst) } });
   return j;
 }
 
-// For cancelling, or before editing amounts (reverse, edit, post again)
+// Takes an invoice out of the hub. It can be picked again, with its bill as it is then.
 async function reverseInvoice(companyId, invoiceId, { date, reason }, userId) {
   need(text(reason), 'A reason is required.');
   return withCompany(companyId, async (tx) => {
-    await loadInvoice(tx, companyId, invoiceId);
     if (await tx.finReceipt.count({ where: { invoiceId, status: 'POSTED' } })) throw new FinanceError('Reverse the payments on this invoice first.');
     const [j] = await standing(tx, 'INVOICE', invoiceId);
-    await reverse(tx, need(j, 'This invoice is not posted.').journalId, { date, userId, reason });
+    need(j, 'This invoice is not in the accounts.');
+    await reverse(tx, j.journalId, { date: date || new Date(Math.max(j.date, day(iso(Date.now() + 5.5 * 3600000)))), userId, reason });
     await audit(tx, { companyId, userId, action: 'REVERSE', entity: 'INVOICE', entityId: invoiceId, reason });
   });
 }
@@ -82,16 +90,6 @@ const receiptSum = async (tx, invoiceId) => {
   const add = (k) => rows.reduce((a, r) => a + paise(r[k]), 0);
   return { rows, settled: add('settled'), taxable: add('taxablePart'), tds: add('tdsAmount'), bank: add('bankAmount') };
 };
-
-// Keep the columns the existing invoice screens read in step with the receipts
-async function syncInvoice(tx, inv, total) {
-  const s = await receiptSum(tx, inv.invoiceId), last = s.rows[s.rows.length - 1];
-  await tx.invoice.update({ where: { invoiceId: inv.invoiceId }, data: {
-    paidAmount: s.rows.length ? s.bank / 100 : null, tdsAmount: s.tds ? s.tds / 100 : null, paidAt: last ? last.date : null,
-    paymentMethod: last ? last.method : null, transactionId: last ? last.reference : null,
-    status: !s.rows.length ? 'SENT' : s.settled >= total ? 'PAID' : 'PARTIAL',
-  } });
-}
 
 const recordReceipt = (companyId, invoiceId, b, userId) => withCompany(companyId, (tx) => recordReceiptTx(tx, companyId, invoiceId, b, userId));
 async function recordReceiptTx(tx, companyId, invoiceId, b, userId) {
@@ -117,7 +115,6 @@ async function recordReceiptTx(tx, companyId, invoiceId, b, userId) {
     discount: rupees(discount), otherDeductions: rupees(other), settled: rupees(settled), taxablePart: rupees(taxablePart), tdsSection: tds ? text(b.tdsSection) : null, tdsStatus: tds ? 'PENDING' : null,
     notes: text(b.notes), journalId: j.journalId, createdByUserId: userId || null,
   } }).catch(duplicate('This transaction reference is already recorded.'));
-  await syncInvoice(tx, inv, total);
   await audit(tx, { companyId, userId, action: 'CREATE', entity: 'RECEIPT', entityId: r.receiptId, after: { invoiceId, settled: rupees(settled), bank: rupees(bank), tds: rupees(tds) } });
   return r;
 }
@@ -131,14 +128,12 @@ async function reverseReceipt(companyId, receiptId, { date, reason }, userId) {
     if (later) throw new FinanceError('Reverse the newer payments on this invoice first.');
     await reverse(tx, r.journalId, { date, userId, reason });
     await tx.finReceipt.update({ where: { receiptId }, data: { status: 'REVERSED' } });
-    const { inv, total } = await loadInvoice(tx, companyId, r.invoiceId);
-    await syncInvoice(tx, inv, total);
     await audit(tx, { companyId, userId, action: 'REVERSE', entity: 'RECEIPT', entityId: receiptId, reason });
   });
 }
 
 // ── Expenses ─────────────────────────────────────────────────
-// In the expenses table `amount` is before GST and `gstAmount` is on top of it.
+// In the hub's expenses `amount` is before GST and `gstAmount` is on top of it.
 const expenseParts = (e, itc) => {
   const base = paise(e.amount), gst = paise(e.gstAmount);
   return { cost: itc ? base : base + gst, input: itc ? gst : 0, bill: base + gst };
@@ -147,8 +142,7 @@ const expenseParts = (e, itc) => {
 // paidByMemberId: a member paid personally. bankAccountId: the company paid. Neither: still to pay.
 const postExpense = (companyId, expenseId, b, userId) => withCompany(companyId, (tx) => postExpenseTx(tx, companyId, expenseId, b, userId));
 async function postExpenseTx(tx, companyId, expenseId, b, userId) {
-  const e = need(await tx.expense.findFirst({ where: { expenseId, companyId } }), 'Expense not found.');
-  if (e.status === 'CANCELLED') throw new FinanceError('This expense is cancelled.');
+  const e = need(await tx.finExpense.findFirst({ where: { expenseId, companyId } }), 'Expense not found.');
   if ((await standing(tx, 'EXPENSE', expenseId)).length) throw new FinanceError('This expense is already posted.', 'DUPLICATE');
   if (b.paidByMemberId && b.bankAccountId) throw new FinanceError('Choose either a member or a bank account, not both.');
   if (b.paidByMemberId) await member(tx, b.paidByMemberId);
@@ -159,7 +153,6 @@ async function postExpenseTx(tx, companyId, expenseId, b, userId) {
   await tx.finExpenseDetail.upsert({ where: { expenseId }, create: { expenseId, ...detail }, update: detail }).catch(duplicate('This vendor bill is already recorded.'));
   const other = b.paidByMemberId ? cr('MEMBER_REIMBURSEMENT', bill, { memberId: b.paidByMemberId }) : b.bankAccountId ? cr('BANK', bill, { bankAccountId: b.bankAccountId }) : cr('PAYABLE', bill);
   const j = await post(tx, { companyId, date: paidOn || e.date, kind: 'EXPENSE', sourceType: 'EXPENSE', sourceId: expenseId, memo: e.description, userId, lines: [dr(paid ? 'EXPENSE' : 'EXPENSE_PENDING', cost), dr('GST_INPUT', input), other] });
-  await tx.expense.update({ where: { expenseId }, data: { status: paid ? 'PAID' : 'PENDING' } });
   await audit(tx, { companyId, userId, action: 'POST', entity: 'EXPENSE', entityId: expenseId, after: { cost: rupees(cost), input: rupees(input), paidByMemberId: detail.paidByMemberId } });
   return j;
 }
@@ -176,7 +169,6 @@ async function payExpense(companyId, expenseId, b, userId) {
       dr('EXPENSE', cost), cr('EXPENSE_PENDING', cost),
     ] });
     await tx.finExpenseDetail.update({ where: { expenseId }, data: { status: 'PAID', paidOn, paidByMemberId: b.paidByMemberId || null, bankAccountId: b.bankAccountId || null } });
-    await tx.expense.update({ where: { expenseId }, data: { status: 'PAID' } });
     await audit(tx, { companyId, userId, action: 'PAY', entity: 'EXPENSE', entityId: expenseId, after: { bill: rupees(bill) } });
     return j;
   });
@@ -189,7 +181,6 @@ async function reverseExpense(companyId, expenseId, { date, reason }, userId) {
     for (const j of (await standing(tx, 'EXPENSE', expenseId)).reverse()) await reverse(tx, j.journalId, { date, userId, reason });
     if (d.paidByMemberId && ((await balances(tx, companyId)).reimbursement[d.paidByMemberId] || 0) < 0) throw new FinanceError('This expense was already reimbursed. Reverse the reimbursement first.');
     await tx.finExpenseDetail.update({ where: { expenseId }, data: { status: 'REVERSED' } });
-    await tx.expense.update({ where: { expenseId }, data: { status: 'CANCELLED' } });
     await audit(tx, { companyId, userId, action: 'REVERSE', entity: 'EXPENSE', entityId: expenseId, reason });
   });
 }
@@ -270,4 +261,4 @@ async function payGst(companyId, { year, month, amount, bankAccountId, date, ref
   });
 }
 
-module.exports = { loadInvoice, postInvoiceTx, recordReceiptTx, postExpenseTx, createBankAccount, transfer, postInvoice, reverseInvoice, recordReceipt, reverseReceipt, postExpense, payExpense, reverseExpense, createEntry, settleEntry, reverseEntry, payGst };
+module.exports = { postInvoiceTx, postExpenseTx, createBankAccount, transfer, postInvoice, reverseInvoice, recordReceipt, reverseReceipt, postExpense, payExpense, reverseExpense, createEntry, settleEntry, reverseEntry, payGst };

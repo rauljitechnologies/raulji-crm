@@ -2,10 +2,6 @@
 
 const prisma = require('../lib/prisma');
 const pdfSvc  = require('../services/pdfService');
-const accounts = require('../services/finance/bridge');
-
-// A refusal from the accounts is the user's to fix, so it is not a server error
-const fail = (res, err) => res.status(err.name === 'FinanceError' ? (err.code === 'FORBIDDEN' ? 403 : 409) : 500).json({ success: false, error: { message: err.message } });
 
 const calcTotals = (items) => {
   let subtotal = 0, totalGst = 0, totalDiscount = 0;
@@ -198,13 +194,10 @@ exports.updateInvoice = async (req, res) => {
       updateData.totalDiscount = totals.totalDiscount;
       updateData.grandTotal    = totals.grandTotal;
     }
-    const inv = await prisma.invoice.findFirst({ where: { invoiceId: req.params.id, companyId: req.params.companyId, ...ownerScope(req) } });
-    if (!inv) return res.status(404).json({ success: false, error: { message: 'Invoice not found or not permitted.' } });
-    if (await accounts.updateInvoice(inv, updateData, req.user)) return res.json({ success: true, message: 'Updated.' });
     const result = await prisma.invoice.updateMany({ where: { invoiceId: id, companyId, ...ownerScope(req) }, data: updateData });
     if (!result.count) return res.status(404).json({ success: false, error: { message: 'Invoice not found or not permitted.' } });
     return res.json({ success: true, message: 'Updated.' });
-  } catch (err) { return fail(res, err); }
+  } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
 };
 
 // ── ASSIGN TO USERS (SUPER_ADMIN) ─────────────────────────────
@@ -247,13 +240,10 @@ exports.assignInvoice = async (req, res) => {
 // ── DELETE / CANCEL ───────────────────────────────────────────
 exports.removeInvoice = async (req, res) => {
   try {
-    const inv = await prisma.invoice.findFirst({ where: { invoiceId: req.params.id, companyId: req.params.companyId, ...ownerScope(req) } });
-    if (!inv) return res.status(404).json({ success: false, error: { message: 'Invoice not found or not permitted.' } });
-    if (await accounts.cancelInvoice(inv, req.user)) return res.json({ success: true, message: 'Cancelled.' });
     const result = await prisma.invoice.updateMany({ where: { invoiceId: req.params.id, companyId: req.params.companyId, ...ownerScope(req) }, data: { status: 'CANCELLED' } });
     if (!result.count) return res.status(404).json({ success: false, error: { message: 'Invoice not found or not permitted.' } });
     return res.json({ success: true, message: 'Cancelled.' });
-  } catch (err) { return fail(res, err); }
+  } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
 };
 
 // ── MARK PAID ─────────────────────────────────────────────────
@@ -263,8 +253,6 @@ exports.markPaid = async (req, res) => {
     const { paidAmount, paymentMethod, transactionId, paymentDate, tdsAmount, tdsRate } = req.body;
     const inv    = await prisma.invoice.findFirst({ where: { invoiceId: id, companyId, ...ownerScope(req) } });
     if (!inv) return res.status(404).json({ success: false, error: { message: 'Not found.' } });
-    const recorded = await accounts.markPaid(inv, req.body, req.user?.userId);
-    if (recorded) return res.json({ success: true, data: recorded });
     const tds     = +(tdsAmount || 0);
     const paid    = +(paidAmount || (inv.grandTotal - tds));
     const cleared = paid + tds;                                        // cash received + TDS credit
@@ -276,19 +264,16 @@ exports.markPaid = async (req, res) => {
     if (tds > 0)                     { upd.tdsAmount = tds; upd.tdsRate = +(tdsRate || 0); }
     await prisma.invoice.update({ where: { invoiceId: id }, data: upd });
     return res.json({ success: true, data: { status, paidAmount: paid, tdsAmount: tds } });
-  } catch (err) { return fail(res, err); }
+  } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
 };
 
 // ── SEND ──────────────────────────────────────────────────────
 exports.sendInvoice = async (req, res) => {
   try {
-    const inv = await prisma.invoice.findFirst({ where: { invoiceId: req.params.id, companyId: req.params.companyId, ...ownerScope(req) } });
-    if (!inv) return res.status(404).json({ success: false, error: { message: 'Invoice not found or not permitted.' } });
-    if (await accounts.sendInvoice(inv, req.user?.userId)) return res.json({ success: true, message: `Sent via ${req.body.channel || 'email'}.` });
     const result = await prisma.invoice.updateMany({ where: { invoiceId: req.params.id, companyId: req.params.companyId, ...ownerScope(req) }, data: { status: 'SENT', sentAt: new Date() } });
     if (!result.count) return res.status(404).json({ success: false, error: { message: 'Invoice not found or not permitted.' } });
     return res.json({ success: true, message: `Sent via ${req.body.channel || 'email'}.` });
-  } catch (err) { return fail(res, err); }
+  } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
 };
 
 // ── DOWNLOAD PDF ──────────────────────────────────────────────
