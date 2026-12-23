@@ -4,6 +4,9 @@ const prisma = require('../lib/prisma');
 const pdfSvc  = require('../services/pdfService');
 const { financeState } = require('../services/finance/hub');
 const accounts = require('../services/finance/posting');
+const { randomUUID } = require('crypto');
+const { Prisma } = require('@prisma/client');
+const { paymentsOf, totalsOf, round2 } = require('../lib/invoicePayments');
 
 const calcTotals = (items) => {
   let subtotal = 0, totalGst = 0, totalDiscount = 0;
@@ -87,7 +90,7 @@ exports.getInvoices = async (req, res) => {
     const summaryMap = {};
     summary.forEach(s => { summaryMap[s.status.toLowerCase()] = { count: s._count.status, amount: s._sum.grandTotal || 0 }; });
     const safeLimit = Math.max(+limit || 100, 1);
-    return res.json({ success: true, data: { invoices: invoices.map(i => ({ ...i, finance: finance[i.invoiceId] || null })), pagination: { total, page: +page, limit: safeLimit, pages: Math.ceil(total / safeLimit) }, summary: summaryMap } });
+    return res.json({ success: true, data: { invoices: invoices.map(i => ({ ...i, payments: paymentsOf(i), finance: finance[i.invoiceId] || null })), pagination: { total, page: +page, limit: safeLimit, pages: Math.ceil(total / safeLimit) }, summary: summaryMap } });
   } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
 };
 
@@ -99,7 +102,7 @@ exports.getInvoice = async (req, res) => {
       include: { company: { select: { name:true, logo:true, gst:true, address:true, phone:true, email:true, website:true, bankDetails:true } } }
     });
     if (!inv) return res.status(404).json({ success: false, error: { message: 'Not found.' } });
-    return res.json({ success: true, data: inv });
+    return res.json({ success: true, data: { ...inv, payments: paymentsOf(inv) } });
   } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
 };
 
@@ -291,18 +294,44 @@ exports.removeInvoice = async (req, res) => {
 };
 
 // ── MARK PAID ─────────────────────────────────────────────────
+// mode 'add' records one more payment, 'edit' corrects one and 'remove' takes one out.
+// Without a mode the amount replaces everything received before, as API users expect.
+async function savePayment(req, res, inv) {
+  const { mode, paymentId, paidAmount, tdsAmount, paymentMethod, transactionId, paymentDate, notes } = req.body;
+  const refuse = (code, message) => res.status(code).json({ success: false, error: { message } });
+  if (inv.status === 'CANCELLED') return refuse(409, 'A cancelled invoice cannot take a payment.');
+  const old = paymentsOf(inv), one = old.find((p) => p.id === paymentId);
+  if (mode !== 'add' && !one) return refuse(404, 'This payment is no longer there. Refresh and try again.');
+  let list = old.filter((p) => mode === 'add' || p !== one);
+  if (mode !== 'remove') {
+    const amount = round2(paidAmount), tds = round2(tdsAmount), date = paymentDate ? new Date(paymentDate) : new Date(), clean = (v) => String(v || '').trim().slice(0, 500) || null;
+    if (!(amount > 0) || !Number.isFinite(amount) || !(tds >= 0) || !Number.isFinite(tds)) return refuse(400, 'Enter a valid amount.');
+    if (isNaN(date)) return refuse(400, 'Enter a valid payment date.');
+    list = [...list, { id: one?.id || randomUUID(), date: date.toISOString(), amount, tds, method: clean(paymentMethod), reference: clean(transactionId), notes: clean(notes) }];
+  }
+  const { due, data } = totalsOf(inv, list);
+  // A rupee of rounding is allowed
+  if (mode !== 'remove' && due < -1) return refuse(400, `This is ₹${-due} more than the invoice amount.`);
+  // Saved only if nobody else changed the invoice meanwhile, so a double click counts once
+  const { count } = await prisma.invoice.updateMany({ where: { invoiceId: inv.invoiceId, paidAmount: inv.paidAmount, tdsAmount: inv.tdsAmount, updatedAt: inv.updatedAt }, data });
+  if (!count) return refuse(409, 'This invoice was just changed. Refresh and try again.');
+  await addIfAssigned(inv.invoiceId, req.user?.userId);
+  return res.json({ success: true, data: { status: data.status, paidAmount: data.paidAmount || 0, tdsAmount: data.tdsAmount || 0, due: Math.max(0, due), payments: data.payments } });
+}
+
 exports.markPaid = async (req, res) => {
   try {
     const { companyId, id } = req.params;
     const { paidAmount, paymentMethod, transactionId, paymentDate, tdsAmount, tdsRate } = req.body;
     const inv    = await prisma.invoice.findFirst({ where: { invoiceId: id, companyId, ...ownerScope(req) } });
     if (!inv) return res.status(404).json({ success: false, error: { message: 'Not found.' } });
+    if (['add', 'edit', 'remove'].includes(req.body.mode)) return await savePayment(req, res, inv);
     const tds     = +(tdsAmount || 0);
     const paid    = +(paidAmount || (inv.grandTotal - tds));
     const cleared = paid + tds;                                        // cash received + TDS credit
     const status  = cleared >= inv.grandTotal ? 'PAID' : 'PARTIAL';
     const resolvedPaidAt = paymentDate ? new Date(paymentDate) : new Date();
-    const upd    = { paidAmount: paid, status, paidAt: resolvedPaidAt };
+    const upd    = { paidAmount: paid, status, paidAt: resolvedPaidAt, payments: Prisma.DbNull };
     if (paymentMethod !== undefined) upd.paymentMethod = paymentMethod;
     if (transactionId !== undefined) upd.transactionId = transactionId;
     if (tds > 0)                     { upd.tdsAmount = tds; upd.tdsRate = +(tdsRate || 0); }

@@ -47,6 +47,38 @@ test('access: login, role and company are all checked', async () => {
   assert.equal(await ok(admin, 'GET', '/finance-hub/me'), null);
 });
 
+test('a CRM invoice keeps every payment, and a wrong one can be corrected or removed', async () => {
+  const { invoiceId: id } = await ok(admin, 'POST', `/companies/${A}/invoices`, { clientName: 'Parts', invoiceDate: '2026-02-10', items: [{ description: 'x', quantity: 1, unitPrice: 15500 }] });
+  const pay = (b) => [admin, 'PUT', `/companies/${A}/invoices/${id}/mark-paid`, { paymentDate: '2026-02-12', ...b }];
+  const row = async () => { const i = await ok(admin, 'GET', `/companies/${A}/invoices/${id}`); return [i.status, i.paidAmount, i.tdsAmount, i.transactionId, i.payments.map((p) => p.amount)]; };
+  // paid the old way, with the money typed as the reference: one payment that can be corrected
+  await ok(...pay({ paidAmount: 15500, transactionId: '5500' }));
+  assert.deepEqual(await row(), ['PAID', 15500, null, '5500', [15500]]);
+  assert.equal((await ok(...pay({ mode: 'edit', paymentId: 'first', paidAmount: 5500, transactionId: '' }))).due, 10000);
+  assert.deepEqual(await row(), ['PARTIAL', 5500, null, null, [5500]]);
+  for (const b of [{ paidAmount: 0 }, { paidAmount: 'x' }, { paidAmount: 10002 }, { paidAmount: 5, tdsAmount: -1 }]) await no(400, /valid amount|more than/, ...pay({ mode: 'add', ...b }));
+  await no(404, /no longer/, ...pay({ mode: 'edit', paymentId: 'nope', paidAmount: 5 }));
+  const { payments } = await ok(...pay({ mode: 'add', paidAmount: 4000, transactionId: 'U1', paymentDate: '2026-03-05' })), u1 = payments[1].id;
+  assert.deepEqual(await row(), ['PARTIAL', 9500, null, 'U1', [5500, 4000]]);
+  // the old Finance page counts each part in its own month
+  const m = (await ok(admin, 'GET', `/companies/${A}/finance/overview?year=2026`)).months.map((x) => x.earnings);
+  assert.deepEqual([m[1], m[2]], [5500, 4000]);
+  const twice = (await Promise.all([1, 2].map(() => call(...pay({ mode: 'add', paidAmount: 100 }))))).filter((r) => r.status === 200).length;
+  assert.ok(twice >= 1); let now = await row(); assert.equal(now[1], 9500 + 100 * twice);
+  for (const p of (await ok(admin, 'GET', `/companies/${A}/invoices/${id}`)).payments.filter((p) => p.amount === 100)) await ok(...pay({ mode: 'remove', paymentId: p.id }));
+  await ok(...pay({ mode: 'add', paidAmount: 5000, tdsAmount: 1000, transactionId: 'U2', paymentDate: '2026-04-05' }));
+  assert.deepEqual(await row(), ['PAID', 14500, 1000, 'U1, U2', [5500, 4000, 5000]]);
+  const html = await require('../../backend/services/pdfService').buildInvoiceHtml(id); assert.match(html, /Payment 3, /); assert.match(html, /TDS Deducted/);
+  await no(400, /more than/, ...pay({ mode: 'add', paidAmount: 2 }));
+  await ok(...pay({ mode: 'remove', paymentId: u1 }));
+  assert.deepEqual(await row(), ['PARTIAL', 10500, 1000, 'U2', [5500, 5000]]);
+  for (const p of (await ok(admin, 'GET', `/companies/${A}/invoices/${id}`)).payments) await ok(...pay({ mode: 'remove', paymentId: p.id }));
+  assert.deepEqual(await row(), ['SENT', null, null, null, []]);
+  await prisma.invoice.update({ where: { invoiceId: id }, data: { status: 'CANCELLED' } });
+  await no(409, /cancelled/, ...pay({ mode: 'add', paidAmount: 5 }));
+  await prisma.invoice.delete({ where: { invoiceId: id } });
+});
+
 test('before set-up the old screens behave exactly as they did', async () => {
   const inv = await ok(admin, 'POST', `/companies/${B}/invoices`.replace(B, A), { clientName: 'Old', invoiceDate: '2026-02-10', items: [{ description: 'x', quantity: 1, unitPrice: 1000, gstPercent: 18 }] });
   await ok(admin, 'PUT', `/companies/${A}/invoices/${inv.invoiceId}/mark-paid`, { paidAmount: 500, paymentDate: '2026-02-12' });

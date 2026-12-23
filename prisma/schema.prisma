@@ -290,6 +290,7 @@ model Invoice {
   tdsRate          Float?    @map("tds_rate")
   createdByUserId  String?   @map("created_by_user_id")
   assignedUserIds  String[]  @default([]) @map("assigned_user_ids")
+  payments         Json?     // every payment received, one by one; see lib/invoicePayments
   inFinance        Boolean   @default(false) @map("in_finance") // may be used in the Finance Hub
   company          Company   @relation(fields: [companyId], references: [companyId])
   lead             Lead?     @relation(fields: [leadId], references: [leadId])

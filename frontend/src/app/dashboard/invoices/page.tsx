@@ -1000,7 +1000,7 @@ export default function InvoicesPage() {
                     {invoices.map((inv: any) => {
                       const isOverdue = inv.status === 'SENT' && inv.dueDate && new Date(inv.dueDate) < new Date();
                       const displayS  = isOverdue ? 'OVERDUE' : inv.status;
-                      const balance   = (inv.grandTotal || 0) - (inv.paidAmount || 0);
+                      const balance   = (inv.grandTotal || 0) - (inv.paidAmount || 0) - (inv.tdsAmount || 0);
                       const invCid    = inv._companyId || cid;
                       const EDGE: Record<string, string> = {
                         PAID: 'var(--success)', OVERDUE: 'var(--danger)', PARTIAL: 'var(--warning)',
@@ -1049,8 +1049,8 @@ export default function InvoicesPage() {
                               <div style={{ fontSize: 10.5, color: '#8B5CF6', marginTop: 2, fontWeight: 600 }}>TDS {inr(inv.tdsAmount)} ({inv.tdsRate}%)</div>
                             )}
                             {inv.status === 'PAID' && <div style={{ fontSize: 10.5, color: 'var(--success-ink)', fontWeight: 600, marginTop: 2 }}>✓ Fully Paid</div>}
-                            {inv.status === 'PARTIAL' && balance > 0 && <div style={{ fontSize: 10.5, color: 'var(--warning-ink)', marginTop: 2 }}>Due {inr(balance)}</div>}
-                            {inv.paidAmount > 0 && !['PAID'].includes(inv.status) && <div style={{ fontSize: 10.5, color: 'var(--text-3)' }}>Paid {inr(inv.paidAmount)}</div>}
+                            {inv.status === 'PARTIAL' && balance > 0 && <div style={{ fontSize: 10.5, color: 'var(--danger-ink)', fontWeight: 600, marginTop: 2 }}>Total due {inr(balance)}</div>}
+                            {inv.paidAmount > 0 && <div style={{ fontSize: 10.5, color: 'var(--text-3)' }}>Received {inr(inv.paidAmount)}</div>}
                           </td>
                           {/* Status */}
                           <td className="px-4 py-3"><StatusBadge s={displayS} /></td>
@@ -1064,10 +1064,9 @@ export default function InvoicesPage() {
                             {inv.paymentMethod ? (
                               <div>
                                 <div className="capitalize" style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--text)' }}>{inv.paymentMethod.replace(/_/g, ' ')}</div>
-                                {inv.transactionId && <div className="font-mono truncate" style={{ fontSize: 10, color: 'var(--text-3)', maxWidth: 112 }}>{inv.transactionId}</div>}
-                                {inv.paidAt && (
-                                  <div style={{ fontSize: 10.5, color: 'var(--success-ink)', fontWeight: 500, marginTop: 2 }}>Received: {dateStr(inv.paidAt)}</div>
-                                )}
+                                {(inv.payments || []).map((p: any) => (
+                                  <div key={p.id} style={{ fontSize: 10.5, color: 'var(--success-ink)', fontWeight: 500, marginTop: 2, whiteSpace: 'nowrap' }}>{inr(p.amount)} <span style={{ color: 'var(--text-3)' }}>{dateStr(p.date)}</span></div>
+                                ))}
                                 {inv.tdsAmount > 0 && (
                                   <div className="flex items-center gap-1" style={{ fontSize: 10.5, color: '#8B5CF6', fontWeight: 600, marginTop: 2 }}>
                                     <span style={{ width: 5, height: 5, borderRadius: '50%', background: '#8B5CF6', display: 'inline-block', flexShrink: 0 }} />
@@ -1086,7 +1085,11 @@ export default function InvoicesPage() {
                               )}
                               {!['PAID','CANCELLED'].includes(inv.status) && (
                                 <button onClick={() => setPaidInv(inv)} title="Mark Paid" className="act-btn"
-                                  style={{ background: 'var(--success-soft)', color: 'var(--success-ink)' }}>Paid</button>
+                                  style={{ background: 'var(--success-soft)', color: 'var(--success-ink)' }}>{inv.status === 'PARTIAL' ? 'Add payment' : 'Paid'}</button>
+                              )}
+                              {inv.status === 'PAID' && (
+                                <button onClick={() => setPaidInv(inv)} title="See, correct or remove payments" className="act-btn"
+                                  style={{ background: 'var(--warning-soft)', color: 'var(--warning-ink)' }}>Payments</button>
                               )}
                               {(isSuperAdmin || inv.status !== 'CANCELLED') && (
                                 <button onClick={() => setEditInv(inv)} title="Edit" className="act-btn"

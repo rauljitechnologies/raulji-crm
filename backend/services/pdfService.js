@@ -1,5 +1,6 @@
 // backend/services/pdfService.js  — Corporate PDF (table-based layout for Puppeteer compatibility)
 'use strict';
+const { paymentsOf } = require('../lib/invoicePayments');
 const prisma = require('../lib/prisma');
 
 const inr = (n) => '&#8377;' + (+(n || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -204,12 +205,26 @@ function buildHtml(data, type, opts = {}) {
   // ── Paid / Balance rows ───────────────────────────────────
   // opts.original → render the original invoice (full amount, no payment applied)
   const paidAmt = isInv && !opts.original ? (data.paidAmount || 0) : 0;
-  const balance = Math.max(0, (data.grandTotal || 0) - paidAmt);
-  const paidRows = isInv && paidAmt > 0 ? `
+  const tdsCut  = paidAmt > 0 ? (data.tdsAmount || 0) : 0;
+  const balance = Math.max(0, Math.round(((data.grandTotal || 0) - paidAmt - tdsCut) * 100) / 100);
+  const parts   = paidAmt > 0 ? paymentsOf(data) : [];
+  const paidRows = isInv && paidAmt > 0 ? `${balance > 0 ? `
+    <tr style="background:#f8fafc">
+      <td colspan="${lc}" style="padding:8px 14px;text-align:right;font-size:13px;color:#1e293b;font-weight:600">Grand Total</td>
+      <td colspan="2" style="padding:8px 14px;text-align:right;font-size:13px;color:#1e293b;font-weight:700">${inr(data.grandTotal)}</td>
+    </tr>` : ''}${parts.length > 1 ? parts.map((p, i) => `
+    <tr style="background:#fff">
+      <td colspan="${lc}" style="padding:8px 14px;text-align:right;font-size:13px;color:#64748b;font-weight:500">Payment ${i + 1}, ${new Date(p.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })}</td>
+      <td colspan="2" style="padding:8px 14px;text-align:right;font-size:13px;color:#64748b;font-weight:700">${inr(p.amount)}</td>
+    </tr>`).join('') : ''}
     <tr style="background:#f0fdf4">
       <td colspan="${lc}" style="padding:8px 14px;text-align:right;font-size:13px;color:#16a34a;font-weight:600">Amount Paid</td>
       <td colspan="2" style="padding:8px 14px;text-align:right;font-size:13px;color:#16a34a;font-weight:700">${inr(paidAmt)}</td>
-    </tr>
+    </tr>${tdsCut > 0 ? `
+    <tr style="background:#f5f3ff">
+      <td colspan="${lc}" style="padding:8px 14px;text-align:right;font-size:13px;color:#7c3aed;font-weight:600">TDS Deducted</td>
+      <td colspan="2" style="padding:8px 14px;text-align:right;font-size:13px;color:#7c3aed;font-weight:700">${inr(tdsCut)}</td>
+    </tr>` : ''}
     <tr style="background:#fef2f2">
       <td colspan="${lc}" style="padding:8px 14px;text-align:right;font-size:13px;color:#dc2626;font-weight:600">Balance Due</td>
       <td colspan="2" style="padding:8px 14px;text-align:right;font-size:13px;color:#dc2626;font-weight:700">${inr(balance)}</td>

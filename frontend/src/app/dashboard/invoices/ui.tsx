@@ -81,7 +81,7 @@ export function PdfModal({ inv, cid, onClose }: { inv: any; cid: string; onClose
   // or as the balance-due version (shows Amount Paid + Balance Due).
   // Applies to any invoice carrying an outstanding balance, drafts included.
   const paidAmt    = inv.paidAmount || 0;
-  const balanceDue = (inv.grandTotal || 0) - paidAmt;
+  const balanceDue = (inv.grandTotal || 0) - paidAmt - (inv.tdsAmount || 0);
   const hasBalance = paidAmt > 0 && balanceDue > 0;
 
   // Always load preview — drafts get a banner, not a block
@@ -231,19 +231,68 @@ export const TDS_RATES = [
 ];
 
 // ─── Mark Paid modal ─────────────────────────────────────────
+// What is still to come in, after the cash received and the TDS cut
+export const dueOf = (inv: any) => Math.max(0, Math.round(((inv.grandTotal || 0) - (inv.paidAmount || 0) - (inv.tdsAmount || 0)) * 100) / 100);
+const METHODS: Record<string, string> = { bank_transfer: 'Bank transfer', upi: 'UPI', cheque: 'Cheque', cash: 'Cash', card: 'Card', razorpay: 'Razorpay', other: 'Other' };
+
+// Every payment of one invoice: the totals, the history, and the form for the next one
 export function PaidModal({ inv, cid, onClose, onDone }: any) {
+  const [entry, setEntry] = useState<any>(null), [busy, setBusy] = useState(false), { toast, ToastContainer } = useToast();
+  const list: any[] = inv.payments || [], due = dueOf(inv);
+  const remove = async (p: any) => {
+    if (busy || !window.confirm(`Remove the payment of ${inr(p.amount)} received on ${dateStr(p.date)}?`)) return;
+    setBusy(true);
+    try { await invoiceApi.markPaid(cid, inv.invoiceId, { mode: 'remove', paymentId: p.id }); onDone(); onClose(); }
+    catch (e: any) { toast(e.message, 'err'); setBusy(false); }
+  };
+  const link: React.CSSProperties = { fontSize: 11, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer', padding: 0 };
+  const top = (
+    <div className="flex flex-col gap-3">
+      <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${inv.tdsAmount > 0 ? 2 : 3}, minmax(0, 1fr))` }}>
+        {([['Grand Total', inv.grandTotal, 'var(--text)'], ['Received', inv.paidAmount, 'var(--success-ink)'], ...(inv.tdsAmount > 0 ? [['TDS', inv.tdsAmount, '#8B5CF6']] : []), ['Total Due', due, due > 0 ? 'var(--danger-ink)' : 'var(--success-ink)']] as [string, number, string][]).map(([k, v, c]) => (
+          <div key={k} className="px-3 py-2" style={{ borderRadius: 12, border: '1px solid var(--border)', background: 'var(--surface-2)' }}>
+            <div style={{ fontSize: 10.5, color: 'var(--text-3)' }}>{k}</div><div style={{ fontSize: 13.5, fontWeight: 700, color: c }}>{inr(v)}</div>
+          </div>
+        ))}
+      </div>
+      {!!list.length && <div>
+        <div style={sectionLbl}>Payment history</div>
+        <div style={{ borderRadius: 12, border: '1px solid var(--border)' }}>
+          {list.map((p, i) => (
+            <div key={p.id} className="flex items-center justify-between gap-3 px-3 py-2" style={{ borderTop: i ? '1px solid var(--border)' : 'none', background: entry?.id === p.id ? 'var(--warning-soft)' : undefined }}>
+              <div className="min-w-0">
+                <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)' }}>{inr(p.amount)}{p.tds > 0 && <span style={{ color: '#8B5CF6', fontSize: 11 }}> + TDS {inr(p.tds)}</span>}</div>
+                <div className="truncate" style={{ fontSize: 11, color: 'var(--text-3)' }}>{[dateStr(p.date), p.method && (METHODS[p.method] || p.method), p.reference, p.notes].filter(Boolean).join(' · ')}</div>
+              </div>
+              <div className="flex gap-3 flex-shrink-0">
+                <button type="button" style={{ ...link, color: 'var(--primary)' }} onClick={() => setEntry(entry?.id === p.id ? null : p)}>{entry?.id === p.id ? 'Stop editing' : 'Edit'}</button>
+                <button type="button" style={{ ...link, color: 'var(--danger-ink)' }} disabled={busy} onClick={() => remove(p)}>Remove</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>}
+    </div>
+  );
+  return <><PaymentForm key={entry?.id || 'new'} {...{ inv, cid, entry, top, onClose, onDone }} /><ToastContainer /></>;
+}
+
+function PaymentForm({ inv, cid, entry, top, onClose, onDone }: any) {
+  // `entry` is a payment being corrected; otherwise this is one more payment
+  const fix = !!entry, hadTds = entry?.tds || 0;
+  const base = Math.round((dueOf(inv) + (entry?.amount || 0) + hadTds) * 100) / 100, open = fix || base > 0;
   const today = new Date().toISOString().split('T')[0];
-  const [tdsEnabled,      setTdsEnabled]      = useState(false);
-  const [tdsMode,         setTdsMode]         = useState<'percent' | 'amount'>('percent');
+  const [tdsEnabled,      setTdsEnabled]      = useState(fix && hadTds > 0);
+  const [tdsMode,         setTdsMode]         = useState<'percent' | 'amount'>(fix && hadTds > 0 ? 'amount' : 'percent');
   const [tdsRate,         setTdsRate]         = useState(10);
   const [tdsCustomRate,   setTdsCustomRate]   = useState('');   // free-typed % in percent mode
-  const [tdsCustomAmount, setTdsCustomAmount] = useState('');
+  const [tdsCustomAmount, setTdsCustomAmount] = useState(fix && hadTds > 0 ? String(hadTds) : '');
   const [f, setF] = useState({
-    paidAmount:    String(inv.grandTotal || ''),
-    paymentMethod: 'bank_transfer',
-    transactionId: '',
-    paymentDate:   today,
-    notes: '',
+    paidAmount:    fix ? String(entry.amount) : '',   // left empty, so a part payment is never saved as the full bill
+    paymentMethod: entry?.method || 'bank_transfer',
+    transactionId: entry?.reference || '',
+    paymentDate:   fix ? String(entry.date).slice(0, 10) : today,
+    notes: entry?.notes || '',
   });
   const [saving, setSaving] = useState(false);
   const { toast, ToastContainer } = useToast();
@@ -251,25 +300,25 @@ export function PaidModal({ inv, cid, onClose, onDone }: any) {
   // TDS amount: percent mode = calc from rate, amount mode = custom entry
   const tdsAmt = tdsEnabled
     ? tdsMode === 'percent'
-      ? Math.round(inv.grandTotal * tdsRate / 100)
-      : Math.max(0, Math.round(+(tdsCustomAmount || 0)))
+      ? Math.round(base * tdsRate / 100)
+      : Math.max(0, Math.round(+(tdsCustomAmount || 0) * 100) / 100)
     : 0;
-  const autoAmt = inv.grandTotal - tdsAmt;
+  const autoAmt = base - tdsAmt;
 
   const syncPaidAmount = (tds: number) => {
-    setF(p => ({ ...p, paidAmount: String(Math.max(0, inv.grandTotal - tds)) }));
+    setF(p => ({ ...p, paidAmount: String(Math.max(0, base - tds)) }));
   };
 
   const handleTdsToggle = (on: boolean) => {
     setTdsEnabled(on);
     if (on) {
       const tds = tdsMode === 'percent'
-        ? Math.round(inv.grandTotal * tdsRate / 100)
+        ? Math.round(base * tdsRate / 100)
         : Math.max(0, +(tdsCustomAmount || 0));
       syncPaidAmount(tds);
     } else {
       setTdsCustomRate('');
-      setF(p => ({ ...p, paidAmount: String(inv.grandTotal) }));
+      setF(p => ({ ...p, paidAmount: '' }));
     }
   };
 
@@ -277,7 +326,7 @@ export function PaidModal({ inv, cid, onClose, onDone }: any) {
     setTdsRate(rate);
     setTdsCustomRate('');          // clear custom input when preset is clicked
     if (tdsEnabled && tdsMode === 'percent') {
-      syncPaidAmount(Math.round(inv.grandTotal * rate / 100));
+      syncPaidAmount(Math.round(base * rate / 100));
     }
   };
 
@@ -286,7 +335,7 @@ export function PaidModal({ inv, cid, onClose, onDone }: any) {
     const parsed = parseFloat(val);
     if (!isNaN(parsed) && parsed >= 0 && parsed <= 100) {
       setTdsRate(parsed);
-      if (tdsEnabled) syncPaidAmount(Math.round(inv.grandTotal * parsed / 100));
+      if (tdsEnabled) syncPaidAmount(Math.round(base * parsed / 100));
     }
   };
 
@@ -294,7 +343,7 @@ export function PaidModal({ inv, cid, onClose, onDone }: any) {
     setTdsMode(mode);
     if (tdsEnabled) {
       if (mode === 'percent') {
-        syncPaidAmount(Math.round(inv.grandTotal * tdsRate / 100));
+        syncPaidAmount(Math.round(base * tdsRate / 100));
       } else {
         syncPaidAmount(Math.max(0, +(tdsCustomAmount || 0)));
       }
@@ -309,22 +358,24 @@ export function PaidModal({ inv, cid, onClose, onDone }: any) {
   };
 
   const cleared = +f.paidAmount + tdsAmt;
-  const bal     = Math.max(0, inv.grandTotal - cleared);
-  const isFull  = cleared >= inv.grandTotal;
+  const bal     = Math.max(0, base - cleared);
+  const isFull  = cleared >= base;
+  const over    = Math.round((cleared - base) * 100) / 100;
 
   // Effective TDS rate for display/saving
   const effectiveTdsRate = tdsMode === 'percent'
     ? tdsRate
-    : inv.grandTotal > 0 ? +((tdsAmt / inv.grandTotal) * 100).toFixed(2) : 0;
+    : base > 0 ? +((tdsAmt / base) * 100).toFixed(2) : 0;
 
   const save = async () => {
-    if (!f.paidAmount || +f.paidAmount < 0) return toast('Enter valid amount', 'err');
+    if (!(+f.paidAmount > 0)) return toast('Enter valid amount', 'err');
+    if (over > 1) return toast(`This is ${inr(over)} more than the amount due`, 'err');
     if (!f.paymentDate) return toast('Payment received date is required', 'err');
     if (tdsEnabled && tdsMode === 'amount' && (!tdsCustomAmount || +tdsCustomAmount <= 0))
       return toast('Enter a valid TDS amount', 'err');
     setSaving(true);
     try {
-      const payload: any = { ...f, paidAmount: +f.paidAmount };
+      const payload: any = { ...f, mode: fix ? 'edit' : 'add', paymentId: entry?.id, paidAmount: +f.paidAmount };
       if (tdsEnabled && tdsAmt > 0) { payload.tdsAmount = tdsAmt; payload.tdsRate = effectiveTdsRate; }
       await invoiceApi.markPaid(cid, inv.invoiceId, payload);
       const msg = isFull ? 'Invoice marked as Paid!' : 'Invoice marked as Partial!';
@@ -342,12 +393,14 @@ export function PaidModal({ inv, cid, onClose, onDone }: any) {
             {UIIcons.check(18)}
           </div>
           <div>
-            <div style={{ fontSize: 14.5, fontWeight: 700, color: 'var(--text)' }}>Mark as Paid</div>
-            <div style={{ fontSize: 11.5, color: 'var(--text-2)' }}>{inv.invoiceNumber} · Invoice Total {inr(inv.grandTotal)}</div>
+            <div style={{ fontSize: 14.5, fontWeight: 700, color: 'var(--text)' }}>{fix ? 'Edit Payment' : open ? 'Receive Payment' : 'Payments'}</div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-2)' }}>{inv.invoiceNumber} · {inv.clientName}</div>
           </div>
         </div>
         <div className="px-6 py-4 flex flex-col gap-3 overflow-y-auto">
 
+          {top}
+          {open && <>
           {/* TDS toggle */}
           <button
             type="button"
@@ -449,15 +502,15 @@ export function PaidModal({ inv, cid, onClose, onDone }: any) {
                 <div>
                   <label style={{ ...lbl, color: 'var(--secondary)' }}>TDS Amount (₹)</label>
                   <input
-                    type="number" min="0" max={inv.grandTotal}
+                    type="number" min="0" max={base}
                     value={tdsCustomAmount}
                     onChange={e => handleCustomAmountChange(e.target.value)}
                     placeholder="Enter exact TDS amount deducted"
                     className="fld" style={{ fontWeight: 700 }}
                   />
-                  {tdsAmt > 0 && inv.grandTotal > 0 && (
+                  {tdsAmt > 0 && base > 0 && (
                     <div style={{ fontSize: 11, color: 'var(--secondary)', opacity: 0.8, marginTop: 4 }}>
-                      = {((tdsAmt / inv.grandTotal) * 100).toFixed(2)}% of invoice total
+                      = {((tdsAmt / base) * 100).toFixed(2)}% of {base === inv.grandTotal ? 'invoice total' : 'balance'}
                     </div>
                   )}
                 </div>
@@ -466,7 +519,7 @@ export function PaidModal({ inv, cid, onClose, onDone }: any) {
               {/* TDS breakdown */}
               <div className="px-3 py-2" style={{ background: 'var(--surface)', borderRadius: 10, border: '1px solid var(--border)', fontSize: 11.5 }}>
                 <div className="flex justify-between py-0.5" style={{ color: 'var(--text-2)' }}>
-                  <span>Invoice Total</span><span style={{ fontWeight: 600 }}>{inr(inv.grandTotal)}</span>
+                  <span>{base === inv.grandTotal ? 'Invoice Total' : 'Balance Due'}</span><span style={{ fontWeight: 600 }}>{inr(base)}</span>
                 </div>
                 <div className="flex justify-between py-0.5" style={{ color: 'var(--danger-ink)' }}>
                   <span>TDS {tdsMode === 'percent' ? `@ ${tdsRate}%` : '(entered)'}</span>
@@ -487,7 +540,13 @@ export function PaidModal({ inv, cid, onClose, onDone }: any) {
             </label>
             <input type="number" value={f.paidAmount} onChange={e => setF(p => ({ ...p, paidAmount: e.target.value }))}
               className="fld" style={{ fontWeight: 700 }} placeholder="0.00" />
-            {f.paidAmount && (
+            {!(+f.paidAmount > 0) && (
+              <button type="button" onClick={() => syncPaidAmount(tdsAmt)} style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--primary)', background: 'none', border: 'none', cursor: 'pointer', padding: 0, marginTop: 6 }}>
+                Full amount received: fill {inr(autoAmt)}
+              </button>
+            )}
+            {over > 1 && <div className="mt-1.5" style={{ fontSize: 11.5, color: 'var(--danger-ink)' }}>This is {inr(over)} more than the amount due</div>}
+            {+f.paidAmount > 0 && over <= 1 && (
               <div className="flex items-center gap-1 mt-1.5" style={{ fontSize: 11.5, color: isFull ? 'var(--success-ink)' : 'var(--warning-ink)' }}>
                 <span>{isFull ? '✓' : '⚠'}</span>
                 {isFull
@@ -513,6 +572,7 @@ export function PaidModal({ inv, cid, onClose, onDone }: any) {
             </select>
           </div>
           <Input label="Transaction / Reference ID" value={f.transactionId} onChange={e => setF(p => ({ ...p, transactionId: e.target.value }))} placeholder="UTR1234567890 / Cheque No." />
+          <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: -6 }}>Only the reference number here. Write the money in Amount Received.</div>
           <div>
             <label style={lbl}>Payment Received Date *</label>
             <input type="date" value={f.paymentDate} onChange={e => setF(p => ({ ...p, paymentDate: e.target.value }))} className="fld" />
@@ -522,10 +582,11 @@ export function PaidModal({ inv, cid, onClose, onDone }: any) {
             <textarea rows={2} value={f.notes} onChange={e => setF(p => ({ ...p, notes: e.target.value }))}
               className="fld" style={{ resize: 'none', fontSize: 12 }} placeholder="Any payment notes..." />
           </div>
+          </>}
         </div>
         <div className="px-6 py-4 flex gap-2 justify-end flex-shrink-0" style={{ borderTop: '1px solid var(--border)', background: 'var(--surface-2)' }}>
-          <Btn variant="secondary" onClick={onClose}>Cancel</Btn>
-          <Btn variant="primary" loading={saving} onClick={save} style={{ background: 'var(--grad-green)' }}>Confirm Payment</Btn>
+          <Btn variant="secondary" onClick={onClose}>{open ? 'Cancel' : 'Close'}</Btn>
+          {open && <Btn variant="primary" loading={saving} onClick={save} style={{ background: 'var(--grad-green)' }}>Confirm Payment</Btn>}
         </div>
       </Sheet>
       <ToastContainer />
