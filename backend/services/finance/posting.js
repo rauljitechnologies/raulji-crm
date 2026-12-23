@@ -173,7 +173,7 @@ const expenseParts = (e, itc) => {
 
 // paidByMemberId: a member paid personally. bankAccountId: the company paid. Neither: still to pay.
 const postExpense = (companyId, expenseId, b, userId) => withCompany(companyId, (tx) => postExpenseTx(tx, companyId, expenseId, b, userId));
-async function postExpenseTx(tx, companyId, expenseId, b, userId) {
+async function postExpenseTx(tx, companyId, expenseId, b, userId, ledgerDate) {
   const e = need(await tx.finExpense.findFirst({ where: { expenseId, companyId } }), 'Expense not found.');
   if ((await standing(tx, 'EXPENSE', expenseId)).length) throw new FinanceError('This expense is already posted.', 'DUPLICATE');
   if (b.paidByMemberId && b.bankAccountId) throw new FinanceError('Choose either a member or a bank account, not both.');
@@ -184,7 +184,7 @@ async function postExpenseTx(tx, companyId, expenseId, b, userId) {
   const detail = { companyId, vendor: text(b.vendor), vendorInvoiceNo: text(b.vendorInvoiceNo), itcEligible: itc, paidByMemberId: b.paidByMemberId || null, bankAccountId: b.bankAccountId || null, status: paid ? 'PAID' : 'PENDING', paidOn, customValues: b.customValues || {} };
   await tx.finExpenseDetail.upsert({ where: { expenseId }, create: { expenseId, ...detail }, update: detail }).catch(duplicate('This vendor bill is already recorded.'));
   const other = b.paidByMemberId ? cr('MEMBER_REIMBURSEMENT', bill, { memberId: b.paidByMemberId }) : b.bankAccountId ? cr('BANK', bill, { bankAccountId: b.bankAccountId }) : cr('PAYABLE', bill);
-  const j = await post(tx, { companyId, date: paidOn || e.date, kind: 'EXPENSE', sourceType: 'EXPENSE', sourceId: expenseId, memo: e.description, userId, lines: [dr(paid ? 'EXPENSE' : 'EXPENSE_PENDING', cost), dr('GST_INPUT', input), other] });
+  const j = await post(tx, { companyId, date: ledgerDate || paidOn || e.date, kind: 'EXPENSE', sourceType: 'EXPENSE', sourceId: expenseId, memo: e.description, userId, lines: [dr(paid ? 'EXPENSE' : 'EXPENSE_PENDING', cost), dr('GST_INPUT', input), other] });
   await audit(tx, { companyId, userId, action: 'POST', entity: 'EXPENSE', entityId: expenseId, after: { cost: rupees(cost), input: rupees(input), paidByMemberId: detail.paidByMemberId } });
   return j;
 }
@@ -203,6 +203,25 @@ async function payExpense(companyId, expenseId, b, userId) {
     await tx.finExpenseDetail.update({ where: { expenseId }, data: { status: 'PAID', paidOn, paidByMemberId: b.paidByMemberId || null, bankAccountId: b.bankAccountId || null } });
     await audit(tx, { companyId, userId, action: 'PAY', entity: 'EXPENSE', entityId: expenseId, after: { bill: rupees(bill) } });
     return j;
+  });
+}
+
+// Corrects a paid expense. The accounts only change when the amount or date does: the old
+// posting is reversed and the right one posted, so the history stays.
+async function editExpense(companyId, expenseId, b, userId) {
+  const category = need(text(b.category), 'Choose what the expense was for.'), description = need(text(b.description), 'Description is required.');
+  const amount = positive(b.amount, 'Amount'), date = day(b.date, 'Expense date');
+  return withCompany(companyId, async (tx) => {
+    const d = need(await tx.finExpenseDetail.findFirst({ where: { expenseId, companyId, status: 'PAID' }, include: { expense: true } }), 'Expense not found. It may have been reversed.');
+    const e = d.expense, moved = paise(e.amount) !== amount || iso(d.paidOn || e.date) !== iso(date), customValues = b.customValues || d.customValues;
+    if (moved && paise(e.gstAmount)) throw new FinanceError('This expense has GST. Reverse it and add it again.');
+    if (moved && d.paidByMemberId) throw new FinanceError('A member paid this expense. Reverse it and add it again.');
+    await tx.finExpense.update({ where: { expenseId }, data: { category, description, ...(moved && { amount: rupees(amount), date }) } });
+    if (moved) {
+      for (const j of (await standing(tx, 'EXPENSE', expenseId)).reverse()) await reverse(tx, j.journalId, { date: await undoDate(tx, companyId, j.date), userId, reason: 'Expense edited' });
+      await postExpenseTx(tx, companyId, expenseId, { ...d, paidOn: date, customValues }, userId, await undoDate(tx, companyId, date));
+    } else await tx.finExpenseDetail.update({ where: { expenseId }, data: { customValues } });
+    await audit(tx, { companyId, userId, action: 'UPDATE', entity: 'EXPENSE', entityId: expenseId, before: { category: e.category, description: e.description, amount: Number(e.amount), date: iso(e.date) }, after: { category, description, amount: rupees(amount), date: iso(date) } });
   });
 }
 
@@ -295,4 +314,4 @@ async function payGst(companyId, { year, month, amount, bankAccountId, date, ref
   });
 }
 
-module.exports = { postInvoiceTx, postExpenseTx, createBankAccount, transfer, postInvoice, reverseInvoice, recordReceipt, reverseReceipt, postExpense, payExpense, reverseExpense, createEntry, settleEntry, reverseEntry, payGst };
+module.exports = { postInvoiceTx, postExpenseTx, createBankAccount, transfer, postInvoice, reverseInvoice, recordReceipt, reverseReceipt, postExpense, payExpense, editExpense, reverseExpense, createEntry, settleEntry, reverseEntry, payGst };

@@ -206,6 +206,7 @@ router.post(`${FH}/invoices/:id/receipts`,       ...authAdmin, hub.recordReceipt
 router.post(`${FH}/receipts/:id/reverse`,        ...authAdmin, hub.reverseReceipt);
 router.put( `${FH}/receipts/:id/tds`,            ...authAdmin, hub.updateTds);
 router.post(`${FH}/expenses`,                    ...authAdmin, hub.createExpense);
+router.put( `${FH}/expenses/:id`,                ...authAdmin, hub.editExpense);
 router.post(`${FH}/expenses/:id/pay`,            ...authAdmin, hub.payExpense);
 router.post(`${FH}/expenses/:id/reverse`,        ...authAdmin, hub.reverseExpense);
 router.post(`${FH}/entries`,                     ...authAdmin, hub.createEntry);
@@ -225,6 +226,7 @@ router.get( `${FH}/distributions/preview`,       ...authAdmin, hub.previewDistri
 router.post(`${FH}/distributions`,               ...authAdmin, hub.distribute);
 router.post(`${FH}/distributions/:id/reverse`,   ...authAdmin, hub.reverseDistribution);
 router.post(`${FH}/drawings`,                    ...authAdmin, hub.recordDrawing);
+router.put( `${FH}/drawings/:id`,                ...authAdmin, hub.editDrawing);
 router.post(`${FH}/withdrawals`,                 ...authAdmin, hub.requestWithdrawal);
 router.post(`${FH}/withdrawals/:id/:action`,     ...authAdmin, hub.withdrawalAction);
 router.put( `${FH}/settings`,                    ...authAdmin, hub.saveSettings);

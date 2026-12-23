@@ -204,19 +204,46 @@ async function payWithdrawal(companyId, withdrawalId, { date, reference }, userI
 
 // Money a member has already taken from their profit, recorded in one step. It may be
 // more than what is distributed so far: the next distribution then makes up for it.
+// One entry for profit a member has taken: checks it against the safe balance and posts it
+async function drawingTx(tx, companyId, { m, bankAccountId, amount, date, comment }, by, withdrawalId) {
+  const { short } = await checkWithdrawal(tx, { companyId, memberId: m.memberId, kind: 'PROFIT', amount: rupees(amount), withdrawalId }), { reservePolicy } = await settingsFor(tx, companyId);
+  if (short && reservePolicy === 'BLOCK') throw new FinanceError(`This is ${show(short)} more than the safe balance, and the company blocks that.`, 'RESERVE');
+  if (short && reservePolicy === 'APPROVAL' && !comment) throw new FinanceError(`This is ${show(short)} more than the safe balance. Write a comment to record it.`, 'RESERVE');
+  const data = { memberId: m.memberId, amount: rupees(amount), paidOn: date, reference: comment, overrideReason: short ? comment : null };
+  const w = withdrawalId ? await tx.finWithdrawal.update({ where: { withdrawalId }, data })
+    : await tx.finWithdrawal.create({ data: { ...data, companyId, bankAccountId, kind: 'PROFIT', status: 'PAID', requestedByUserId: by.userId || null, approvedByUserId: by.userId || null } });
+  await post(tx, { companyId, date, kind: 'WITHDRAWAL', sourceType: 'WITHDRAWAL', sourceId: w.withdrawalId, memo: comment || `Profit taken by ${m.name}`, userId: by.userId, lines: [dr('MEMBER_PROFIT', amount, { memberId: m.memberId }), cr('BANK', amount, { bankAccountId })] });
+  return { w, short };
+}
+const drawing = (b) => ({ amount: positive(b.amount, 'Amount'), date: day(b.date, 'Date'), comment: String(b.comment || '').trim().slice(0, 500) || null });
+
 async function recordDrawing(companyId, b, by) {
-  const amount = positive(b.amount, 'Amount'), date = day(b.date, 'Date'), comment = String(b.comment || '').trim().slice(0, 500) || null;
+  const d = drawing(b);
   return withCompany(companyId, async (tx) => {
     const m = need(await tx.finMember.findFirst({ where: { memberId: String(b.memberId), isActive: true } }), 'Member not found.');
     if (by.role !== 'SUPER_ADMIN' && m.userId && m.userId === by.userId) throw new FinanceError('Ask another admin to record money you took yourself.', 'FORBIDDEN');
     const bank = need(await tx.finBankAccount.findFirst({ where: { bankAccountId: String(b.bankAccountId), companyId, isActive: true } }), 'Bank account not found.');
-    const { short } = await checkWithdrawal(tx, { companyId, memberId: m.memberId, kind: 'PROFIT', amount: rupees(amount) }), { reservePolicy } = await settingsFor(tx, companyId);
-    if (short && reservePolicy === 'BLOCK') throw new FinanceError(`This is ${show(short)} more than the safe balance, and the company blocks that.`, 'RESERVE');
-    if (short && reservePolicy === 'APPROVAL' && !comment) throw new FinanceError(`This is ${show(short)} more than the safe balance. Write a comment to record it.`, 'RESERVE');
-    const w = await tx.finWithdrawal.create({ data: { companyId, memberId: m.memberId, bankAccountId: bank.bankAccountId, kind: 'PROFIT', amount: rupees(amount), status: 'PAID', paidOn: date, reference: comment, overrideReason: short ? comment : null, requestedByUserId: by.userId || null, approvedByUserId: by.userId || null } });
-    await post(tx, { companyId, date, kind: 'WITHDRAWAL', sourceType: 'WITHDRAWAL', sourceId: w.withdrawalId, memo: comment || `Profit taken by ${m.name}`, userId: by.userId, lines: [dr('MEMBER_PROFIT', amount, { memberId: m.memberId }), cr('BANK', amount, { bankAccountId: bank.bankAccountId })] });
-    await audit(tx, { companyId, userId: by.userId, action: 'PAY', entity: 'WITHDRAWAL', entityId: w.withdrawalId, after: { amount: rupees(amount), short: rupees(short) }, reason: comment });
+    const { w, short } = await drawingTx(tx, companyId, { ...d, m, bankAccountId: bank.bankAccountId }, by);
+    await audit(tx, { companyId, userId: by.userId, action: 'PAY', entity: 'WITHDRAWAL', entityId: w.withdrawalId, after: { amount: rupees(d.amount), short: rupees(short) }, reason: d.comment });
     return w;
+  });
+}
+
+// Corrects profit already taken. Changing only the comment leaves the accounts alone.
+async function editDrawing(companyId, withdrawalId, b, by) {
+  const d = drawing(b), iso = (x) => x.toISOString().slice(0, 10);
+  return withCompany(companyId, async (tx) => {
+    const old = need(await tx.finWithdrawal.findFirst({ where: { withdrawalId, companyId, status: 'PAID', kind: 'PROFIT' } }), 'Entry not found. It may have been reversed.');
+    const m = need(await tx.finMember.findFirst({ where: { memberId: String(b.memberId), OR: [{ isActive: true }, { memberId: old.memberId }] } }), 'Member not found.');
+    if (paise(old.amount) === d.amount && iso(old.paidOn) === iso(d.date) && old.memberId === m.memberId) {
+      if (old.overrideReason && !d.comment) throw new FinanceError('This was more than the safe balance, so it needs a comment.', 'RESERVE');
+      await tx.finWithdrawal.update({ where: { withdrawalId }, data: { reference: d.comment, ...(old.overrideReason && { overrideReason: d.comment }) } });
+    } else {
+      const [j] = await standing(tx, 'WITHDRAWAL', withdrawalId);
+      await reverse(tx, j.journalId, { date: j.date, userId: by.userId, reason: 'Entry edited' });
+      await drawingTx(tx, companyId, { ...d, m, bankAccountId: old.bankAccountId }, by, withdrawalId);
+    }
+    await audit(tx, { companyId, userId: by.userId, action: 'UPDATE', entity: 'WITHDRAWAL', entityId: withdrawalId, before: { memberId: old.memberId, amount: Number(old.amount), date: iso(old.paidOn), comment: old.reference }, after: { memberId: m.memberId, amount: rupees(d.amount), date: iso(d.date), comment: d.comment } });
   });
 }
 
@@ -231,4 +258,4 @@ async function reverseWithdrawal(companyId, withdrawalId, { date, reason }, user
   });
 }
 
-module.exports = { NEWEST_SPLIT, position, setShares, addMember, contact, previewDistribution, distribute, reverseDistribution, requestWithdrawal, approveWithdrawal, rejectWithdrawal, payWithdrawal, recordDrawing, reverseWithdrawal };
+module.exports = { NEWEST_SPLIT, position, setShares, addMember, contact, previewDistribution, distribute, reverseDistribution, requestWithdrawal, approveWithdrawal, rejectWithdrawal, payWithdrawal, recordDrawing, editDrawing, reverseWithdrawal };

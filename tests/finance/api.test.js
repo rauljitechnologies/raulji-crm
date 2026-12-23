@@ -345,6 +345,37 @@ test('profit a member has already taken is not an expense', async () => {
   assert.equal((await see(`expenses?companyId=${B}`)).taken.length, 0);
 });
 
+test('an expense or profit taken can be edited', async () => {
+  const read = async () => { const o = (await see(`overview?companyId=${B}`)).total; return [o.now.bank, o.period.expense, o.now.memberProfit[sm] || 0]; }, start = await read(), at = (x, y = 0, z = 0) => [start[0] - x - y, start[1] + x, start[2] - z];
+  const { expenseId } = await ok(boss, 'POST', `${co(B)}/expenses`, { category: 'SALARY', description: 'May', amount: 300, date: '2026-05-10', bankAccountId: bankB });
+  const edit = (b, who = boss, c = B) => [who, 'PUT', `${co(c)}/expenses/${expenseId}`, { category: 'SALARY', description: 'May', amount: 300, date: '2026-05-10', ...b }], journals = () => prisma.finJournal.count({ where: { sourceId: expenseId } });
+  await ok(...edit({ description: 'May salary' }));
+  assert.equal(await journals(), 1);
+  await ok(...edit({ amount: 450.5, date: '2026-06-11', description: 'June' }));
+  assert.deepEqual([await read(), await journals()], [at(450.5), 3]);
+  const row = (await see(`expenses?companyId=${B}`)).expenses.find((e) => e.expenseId === expenseId);
+  assert.deepEqual([row.description, row.total, row.date, row.paidOn, row.posted, row.status], ['June', 450.5, '2026-06-11', '2026-06-11', true, 'PAID']);
+  const m = Object.fromEntries((await see(`overview?companyId=${B}`)).months.map((x) => [x.month, x.expense]));
+  assert.ok(m['2026-06'] >= 450.5);
+  await no(400, /more than zero|Amount/, ...edit({ amount: 0 }));
+  await no(400, /before the accounts start/, ...edit({ date: '2025-01-01' }));
+  await no(403, /denied|permission/i, ...edit({}, sagar));
+  await no(400, /not found/i, ...edit({ amount: 5 }, boss, A));
+  assert.deepEqual(await read(), at(450.5));
+  await ok(boss, 'POST', `${co(B)}/expenses/${expenseId}/reverse`, { reason: 'Test' });
+  assert.deepEqual(await read(), start);
+  await no(400, /not found/i, ...edit({ amount: 5 }));
+  const { withdrawalId } = await ok(boss, 'POST', `${co(B)}/drawings`, { memberId: sm, bankAccountId: bankB, amount: 400, date: '2026-08-10', comment: 'Advance' });
+  const taken = (b, who = boss) => [who, 'PUT', `${co(B)}/drawings/${withdrawalId}`, { memberId: sm, amount: 400, date: '2026-08-10', comment: 'Advance', ...b }];
+  await ok(...taken({ amount: 250, date: '2026-08-12', comment: 'Corrected' }));
+  assert.deepEqual(await read(), at(0, 250, 250));
+  assert.deepEqual((await see(`expenses?companyId=${B}`)).taken.map((w) => [w.amount, w.paidOn, w.reference]), [[250, '2026-08-12', 'Corrected']]);
+  await no(400, /comment/, ...taken({ amount: 260, comment: '' }));
+  await no(403, /./, ...taken({ amount: 1 }, sagar));
+  await ok(boss, 'POST', `${co(B)}/withdrawals/${withdrawalId}/reverse`, { reason: 'Test' });
+  assert.deepEqual(await read(), start);
+});
+
 test('CSV text cannot start a formula', async () => {
   await ok(boss, 'POST', `${co(B)}/invoices/${await crmInvoice(boss, B, { clientName: '=HYPERLINK("x")', amount: 100, gstPercent: 0, invoiceDate: '2026-07-01', dueDate: '2026-07-31' })}/import`, {});
   const csv = (await call(boss, 'GET', `/finance-hub/reports/client-billing?${Q}&format=csv`)).file.toString('utf8');

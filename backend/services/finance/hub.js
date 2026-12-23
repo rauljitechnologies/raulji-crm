@@ -126,7 +126,7 @@ async function expenses(cos, r, { category, memberId } = {}) {
   return rows.map((e) => { const d = e.finDetail; return {
     expenseId: e.expenseId, companyId: e.companyId, company: co[e.companyId], date: iso(e.date), description: e.description, category: e.category, vendor: d?.vendor || null, vendorInvoiceNo: d?.vendorInvoiceNo || null,
     base: num(e.amount), gst: num(e.gstAmount), total: (paise(e.amount) + paise(e.gstAmount)) / 100, itc: d?.itcEligible ? num(e.gstAmount) : 0, cost: d?.itcEligible ? num(e.amount) : (paise(e.amount) + paise(e.gstAmount)) / 100,
-    paidBy: d?.paidByMember?.name || d?.bankAccount?.name || null, status: d?.status, dueDate: iso(e.dueDate), paidOn: iso(d?.paidOn), posted: posted.has(e.expenseId),
+    paidBy: d?.paidByMember?.name || d?.bankAccount?.name || null, status: d?.status, dueDate: iso(e.dueDate), paidOn: iso(d?.paidOn), posted: posted.has(e.expenseId), customValues: d?.customValues || {},
   }; });
 }
 

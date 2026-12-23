@@ -101,6 +101,7 @@ exports.updateTds = handle((req, c, u) => withCompany(c, async (tx) => {
 const back = (req) => ({ date: req.body.date || H.today(), reason: req.body.reason });
 exports.createExpense = handle(async (req, c, u) => ({ expenseId: (await R.createExpense(c, req.body, u)).expenseId }));
 exports.payExpense = handle(async (req, c, u) => { await P.payExpense(c, req.params.id, req.body, u); });
+exports.editExpense = handle(async (req, c, u) => { await P.editExpense(c, req.params.id, req.body, u); });
 exports.reverseExpense = handle(async (req, c, u) => { await P.reverseExpense(c, req.params.id, back(req), u); });
 exports.createEntry = handle(async (req, c, u) => ({ entryId: (await P.createEntry(c, req.body, u)).entryId }));
 exports.settleEntry = handle(async (req, c, u) => { await P.settleEntry(c, req.params.id, req.body, u); });
@@ -136,6 +137,7 @@ exports.distribute = handle(async (req, c, u) => { superOnly(req); await F.distr
 exports.reverseDistribution = handle(async (req, c, u) => { superOnly(req); await F.reverseDistribution(c, req.params.id, back(req), u); });
 exports.requestWithdrawal = handle(async (req, c, u) => { const w = await F.requestWithdrawal(c, req.body, u); return { withdrawalId: w.withdrawalId, short: w.short / 100 }; });
 exports.recordDrawing = handle(async (req, c) => ({ withdrawalId: (await F.recordDrawing(c, req.body, req.user)).withdrawalId }));
+exports.editDrawing = handle(async (req, c) => { superOnly(req); await F.editDrawing(c, req.params.id, req.body, req.user); });
 exports.withdrawalAction = handle(async (req, c, u) => {
   const { id, action } = req.params, who = { userId: u, role: req.user.role };
   const run = { approve: () => F.approveWithdrawal(c, id, req.body, who), reject: () => F.rejectWithdrawal(c, id, req.body, u), pay: () => F.payWithdrawal(c, id, req.body, u), reverse: () => { superOnly(req); return F.reverseWithdrawal(c, id, back(req), u); } };
