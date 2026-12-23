@@ -93,6 +93,7 @@ export const invoiceApi = {
   update:   (cid: string, id: string, body: any) => request<any>(`/companies/${cid}/invoices/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   markPaid:   (cid: string, id: string, body: any) => request<any>(`/companies/${cid}/invoices/${id}/mark-paid`, { method: 'PUT', body: JSON.stringify(body) }),
   assign:     (cid: string, id: string, userIds: string[]) => request<any>(`/companies/${cid}/invoices/${id}/assign`, { method: 'PUT', body: JSON.stringify({ userIds }) }),
+  finance:    (cid: string, id: string, inFinance: boolean) => request<any>(`/companies/${cid}/invoices/${id}/finance`, { method: 'PUT', body: JSON.stringify({ inFinance }) }),
   send:       (cid: string, id: string, body: any) => request<any>(`/companies/${cid}/invoices/${id}/send`, { method: 'POST', body: JSON.stringify(body) }),
   nextNumber: (cid: string)                        => request<any>(`/companies/${cid}/invoices/next-number`),
 };

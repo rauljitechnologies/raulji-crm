@@ -64,6 +64,7 @@ const postInvoice = (companyId, invoiceId, userId) => withCompany(companyId, (tx
 async function postInvoiceTx(tx, companyId, invoiceId, userId) {
   const { inv, taxable, gst, total } = await loadInvoice(tx, companyId, invoiceId);
   if (['DRAFT', 'CANCELLED'].includes(inv.status)) throw new FinanceError('Draft and cancelled invoices are not posted.');
+  if (!inv.inFinance) throw new FinanceError('This invoice is not assigned to Finance. Assign it on the CRM Invoices page first.');
   if (total <= 0 || total !== paise(inv.grandTotal)) throw new FinanceError('Invoice total does not equal taxable amount plus GST.');
   if ((await standing(tx, 'INVOICE', invoiceId)).length) throw new FinanceError('This invoice is already posted.', 'DUPLICATE');
   const co = await tx.company.findUnique({ where: { companyId }, select: { gst: true } }), copy = { gstType: gstTypeOf({ ...inv, finDetail: null }, co.gst), bill: billOf(inv) };

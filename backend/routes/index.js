@@ -97,6 +97,7 @@ router.get(   '/companies/:companyId/invoices/:id',           ...authCo, invoice
 router.put(   '/companies/:companyId/invoices/:id',           ...authCo, invoice.updateInvoice);
 router.delete('/companies/:companyId/invoices/:id',           ...authCo, invoice.removeInvoice);
 router.put(   '/companies/:companyId/invoices/:id/assign',    ...authCo, requireRole(['SUPER_ADMIN']), invoice.assignInvoice);
+router.put(   '/companies/:companyId/invoices/:id/finance',   ...authCo, requireRole(['SUPER_ADMIN', 'ADMIN']), invoice.assignFinance);
 router.put(   '/companies/:companyId/invoices/:id/mark-paid', ...authCo, invoice.markPaid);
 router.post(  '/companies/:companyId/invoices/:id/send',      ...authCo, invoice.sendInvoice);
 router.get(   '/companies/:companyId/invoices/:id/pdf',       ...authCo, invoice.getInvoicePdf);

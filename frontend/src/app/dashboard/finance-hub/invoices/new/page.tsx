@@ -26,9 +26,9 @@ export default function AddInvoice() {
         <Card className="s7" title="Choose the invoice"><div className="fh-form">
           <Fields v={{ ...v, companyId: co.companyId }} set={set} fields={[
             { k: 'companyId', label: 'Company', type: 'select', options: cos.map((c: any) => [c.companyId, short(c.name)]) },
-            { k: 'invoiceId', label: 'Invoice number', type: 'select', options: [['', list.length ? 'Choose' : load.data ? 'No invoice in the CRM' : 'Loading'], group('Ready to add', ready), group('Already added', (i) => i.posted), group('Draft in the CRM', draft), group('Paid before the start date', (i) => !i.posted && !ready(i) && !draft(i))] },
+            { k: 'invoiceId', label: 'Invoice number', type: 'select', options: [['', list.length ? 'Choose' : load.data ? 'No invoice assigned to Finance' : 'Loading'], group('Ready to add', ready), group('Already added', (i) => i.posted), group('Draft in the CRM', draft), group('Paid before the start date', (i) => !i.posted && !ready(i) && !draft(i))] },
             { k: 'project', label: 'Project or service', optional: true, hide: !inv || !ready(inv) }, ...(inv && ready(inv) ? customFields(co, 'INVOICE') : [])]} />
-          <p className="fh-sub">New invoices are made on the CRM&apos;s <Link className="fh-link" href="/dashboard/invoices">Invoices page</Link>.</p>
+          <p className="fh-sub">Only invoices assigned to Finance show here. To add one, press Finance on it on the CRM&apos;s <Link className="fh-link" href="/dashboard/invoices">Invoices page</Link>.</p>
         </div></Card>
         <Card className="s5" title={inv ? inv.number : 'Invoice details'}><div className="fh-form">
           {inv ? <Rows rows={[['Client', inv.client], ['Invoice date', date(inv.date, true)], ['Sub total, without GST', inv.taxable], ['GST', inv.gst], ['Bill total', inv.total, true], ...(inv.posted ? [['Received', inv.received], ['TDS cut', inv.tds], ['Outstanding', inv.outstanding, true]] : [])]} /> : <p className="fh-sub">Choose an invoice number to see its amounts.</p>}

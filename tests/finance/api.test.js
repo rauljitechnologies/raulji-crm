@@ -22,7 +22,7 @@ const see = async (path, user = boss) => ok(user, 'GET', `/finance-hub/${path}${
 // The CRM's own Invoices screen makes the invoice; the hub only picks it
 const crmInvoice = async (user, c, { clientName, amount, gstPercent = 18, invoiceDate, dueDate }) => {
   const i = await ok(user, 'POST', `/companies/${c}/invoices`, { clientName, invoiceDate, dueDate, items: [{ description: 'Work', quantity: 1, unitPrice: amount, gstPercent }] });
-  await prisma.invoice.update({ where: { invoiceId: i.invoiceId }, data: { status: 'SENT' } });
+  await prisma.invoice.update({ where: { invoiceId: i.invoiceId }, data: { status: 'SENT', inFinance: true } });
   return i.invoiceId;
 };
 
@@ -266,6 +266,24 @@ test('income without an invoice: GST is apart from profit and can be reversed', 
   assert.equal(Math.round(((await read())[0] - before[0]) * 100), 118059);
   await ok(boss, 'POST', `${co(B)}/entries/${later.entryId}/reverse`, { reason: 'Test', date: '2026-08-06' });
   assert.equal(await prisma.invoice.count(), crm);
+});
+
+test('only invoices assigned to Finance reach the hub', async () => {
+  const id = await crmInvoice(admin, A, { clientName: 'Delta', amount: 1000, invoiceDate: '2026-06-01', dueDate: '2026-06-30' }), put = (who, inFinance) => [who, 'PUT', `/companies/${A}/invoices/${id}/finance`, { inFinance }];
+  const hub = async () => (await see(`invoices?companyId=${A}`)).some((i) => i.invoiceId === id), crm = async (who) => (await ok(who, 'GET', `/companies/${A}/invoices?limit=500`)).invoices.find((i) => i.invoiceId === id)?.finance, billed = async () => (await see(`overview?companyId=${A}`)).billing.billed;
+  await ok(...put(admin, false));
+  const start = await billed();
+  assert.deepEqual([await hub(), await crm(admin)], [false, 'NO']);
+  await no(400, /not assigned to Finance/, admin, 'POST', `${co(A)}/invoices/${id}/import`, {});
+  assert.equal((await call(...put(sagar, true))).status, 403);
+  await ok(...put(admin, true));
+  assert.deepEqual([await hub(), await crm(admin), await billed()], [true, 'YES', start]);
+  await ok(admin, 'POST', `${co(A)}/invoices/${id}/import`, {});
+  assert.deepEqual([await crm(admin), await billed()], ['ADDED', start + 1180]);
+  await no(409, /already in the Finance Hub/, ...put(admin, false));
+  await ok(admin, 'POST', `${co(A)}/invoices/${id}/remove`, { reason: 'Test' });
+  await ok(...put(admin, false));
+  assert.deepEqual([await hub(), await billed()], [false, start]);
 });
 
 test('CSV text cannot start a formula', async () => {

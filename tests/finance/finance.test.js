@@ -27,7 +27,7 @@ async function company({ opening = 0, reserve, policy, shares = [30, 35, 35], fr
 }
 async function invoice(c, taxable, { gst = 18, date = D, posted = true, status = 'SENT' } = {}) {
   const tax = taxable * gst / 100;
-  const i = await prisma.invoice.create({ data: { companyId: c.id, invoiceNumber: `INV-${++n}`, clientName: 'Client', items: [], subtotal: taxable, totalGst: tax, grandTotal: taxable + tax, invoiceDate: new Date(date), dueDate: new Date(LATER), status } });
+  const i = await prisma.invoice.create({ data: { companyId: c.id, invoiceNumber: `INV-${++n}`, clientName: 'Client', inFinance: true, items: [], subtotal: taxable, totalGst: tax, grandTotal: taxable + tax, invoiceDate: new Date(date), dueDate: new Date(LATER), status } });
   if (posted) await P.postInvoice(c.id, i.invoiceId, U);
   return i;
 }

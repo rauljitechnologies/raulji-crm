@@ -2,6 +2,7 @@
 
 const prisma = require('../lib/prisma');
 const pdfSvc  = require('../services/pdfService');
+const { financeState } = require('../services/finance/hub');
 
 const calcTotals = (items) => {
   let subtotal = 0, totalGst = 0, totalDiscount = 0;
@@ -80,10 +81,12 @@ exports.getInvoices = async (req, res) => {
       prisma.invoice.count({ where }),
       prisma.invoice.groupBy({ by: ['status'], where: { companyId }, _count: { status: true }, _sum: { grandTotal: true } })
     ]);
+    // Admins see whether each invoice is assigned to the Finance Hub
+    const finance = scope.OR ? {} : await financeState(companyId, invoices);
     const summaryMap = {};
     summary.forEach(s => { summaryMap[s.status.toLowerCase()] = { count: s._count.status, amount: s._sum.grandTotal || 0 }; });
     const safeLimit = Math.max(+limit || 100, 1);
-    return res.json({ success: true, data: { invoices, pagination: { total, page: +page, limit: safeLimit, pages: Math.ceil(total / safeLimit) }, summary: summaryMap } });
+    return res.json({ success: true, data: { invoices: invoices.map(i => ({ ...i, finance: finance[i.invoiceId] || null })), pagination: { total, page: +page, limit: safeLimit, pages: Math.ceil(total / safeLimit) }, summary: summaryMap } });
   } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
 };
 
@@ -234,6 +237,23 @@ exports.assignInvoice = async (req, res) => {
     if (!result.count) return res.status(404).json({ success: false, error: { message: 'Invoice not found.' } });
 
     return res.json({ success: true, message: userIds.length ? `Invoice assigned to ${userIds.length} user(s).` : 'Invoice unassigned.' });
+  } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
+};
+
+// ── ASSIGN TO FINANCE (ADMIN) ─────────────────────────────────
+// Only assigned invoices can be used in the Finance Hub. Nothing else on the
+// invoice changes.
+exports.assignFinance = async (req, res) => {
+  try {
+    const { id, companyId } = req.params, inFinance = req.body.inFinance === true;
+    const inv = await prisma.invoice.findFirst({ where: { invoiceId: id, companyId }, select: { invoiceId: true, status: true, inFinance: true } });
+    if (!inv) return res.status(404).json({ success: false, error: { message: 'Invoice not found.' } });
+    const state = (await financeState(companyId, [inv]))[id];
+    if (!state) return res.status(409).json({ success: false, error: { message: 'This company is not in the Finance Hub.' } });
+    if (inFinance && inv.status === 'CANCELLED') return res.status(409).json({ success: false, error: { message: 'A cancelled invoice cannot be assigned to Finance.' } });
+    if (!inFinance && state === 'ADDED') return res.status(409).json({ success: false, error: { message: 'This invoice is already in the Finance Hub accounts. Remove it there first.' } });
+    await prisma.invoice.update({ where: { invoiceId: id }, data: { inFinance } });
+    return res.json({ success: true, message: inFinance ? 'Assigned to Finance.' : 'Removed from Finance.' });
   } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
 };
 

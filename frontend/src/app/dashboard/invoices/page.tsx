@@ -582,6 +582,19 @@ export default function InvoicesPage() {
     finally { loadingMoreRef.current = false; setLoadingMore(false); }
   };
 
+  // Only invoices assigned here can be used in the Finance Hub
+  const [finBusy, setFinBusy] = useState('');
+  const toggleFinance = async (inv: any) => {
+    const on = inv.finance !== 'YES';
+    setFinBusy(inv.invoiceId);
+    try {
+      await invoiceApi.finance(inv._companyId || cid, inv.invoiceId, on);
+      setAllInvoices(prev => prev.map(i => i.invoiceId === inv.invoiceId ? { ...i, finance: on ? 'YES' : 'NO' } : i));
+      toast(on ? `${inv.invoiceNumber} assigned to Finance.` : `${inv.invoiceNumber} removed from Finance.`);
+    } catch (e: any) { toast(e.message, 'err'); }
+    finally { setFinBusy(''); }
+  };
+
   const openClientHistory = async (name: string, invCompanyId?: string) => {
     const targetCid = invCompanyId || (cid !== 'ALL' ? cid : '');
     if (!targetCid) return;
@@ -1082,6 +1095,16 @@ export default function InvoicesPage() {
                                 <button onClick={() => setAssignInv(inv)} title={inv.assignedUserIds?.length ? `Assigned to ${inv.assignedUserIds.length} user(s)` : 'Assign to users'}
                                   className="act-btn" style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}>
                                   Assign{inv.assignedUserIds?.length ? ` (${inv.assignedUserIds.length})` : ''}
+                                </button>
+                              )}
+                              {inv.finance === 'ADDED' ? (
+                                <span title="Already in the Finance Hub accounts" className="act-btn"
+                                  style={{ background: 'var(--success-soft)', color: 'var(--success-ink)', cursor: 'default' }}>In Finance</span>
+                              ) : inv.finance && inv.status !== 'CANCELLED' && (
+                                <button onClick={() => toggleFinance(inv)} disabled={finBusy === inv.invoiceId} aria-pressed={inv.finance === 'YES'}
+                                  title={inv.finance === 'YES' ? 'Assigned to Finance. Click to remove.' : 'Show this invoice in the Finance Hub'} className="act-btn"
+                                  style={inv.finance === 'YES' ? { background: 'var(--warning-soft)', color: 'var(--warning-ink)' } : { background: 'var(--surface-2)', color: 'var(--text-2)' }}>
+                                  {inv.finance === 'YES' ? '✓ Finance' : 'Finance'}
                                 </button>
                               )}
                               {!['PAID','CANCELLED'].includes(inv.status) && (

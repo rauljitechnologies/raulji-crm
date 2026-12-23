@@ -80,7 +80,16 @@ function gstTypeOf(inv, companyGst) {
   return companyGst && inv.clientGst && companyGst.slice(0, 2) === inv.clientGst.slice(0, 2) ? 'CGST_SGST' : 'IGST';
 }
 
-// The invoices in the accounts. `all` adds the CRM's others, as something to pick from.
+// For the CRM's invoice list: 'ADDED' is in the accounts, 'YES' assigned, 'NO' neither.
+// Nothing is returned for a company that is not in the hub.
+async function financeState(companyId, rows) {
+  const s = await prisma.finSettings.findUnique({ where: { companyId }, select: { inHub: true, startDate: true } });
+  if (!s || !(s.inHub || s.startDate)) return {};
+  const posted = await postedIds('INVOICE', [companyId]);
+  return Object.fromEntries(rows.map((i) => [i.invoiceId, posted.has(i.invoiceId) ? 'ADDED' : i.inFinance ? 'YES' : 'NO']));
+}
+
+// The invoices in the accounts. `all` adds those the CRM assigned to Finance, to pick from.
 async function invoices(cos, { status, search } = {}, { all = false, ...extra } = {}) {
   if (!cos.length) return [];
   const [rows, posted] = await Promise.all([
@@ -92,7 +101,7 @@ async function invoices(cos, { status, search } = {}, { all = false, ...extra } 
     postedIds('INVOICE', ids(cos)),
   ]);
   const co = Object.fromEntries(cos.map((c) => [c.companyId, c])), now = today();
-  const out = rows.filter((i) => all || posted.has(i.invoiceId)).map((row) => {
+  const out = rows.filter((i) => posted.has(i.invoiceId) || all && i.inFinance).map((row) => {
     const i = posted.has(row.invoiceId) ? { ...row, ...row.finDetail?.bill } : row;
     const live = i.finReceipts.filter((r) => r.status === 'POSTED'), isPosted = posted.has(i.invoiceId), total = paise(i.subtotal) + paise(i.totalGst);
     const settled = isPosted ? live.reduce((a, r) => a + paise(r.settled), 0) : 0, dead = !isPosted && ['CANCELLED', 'DRAFT'].includes(i.status);
@@ -239,4 +248,4 @@ async function reconciliation(companyId, bankAccountId) {
   return { account: { bankAccountId, name: acc.name }, book, statement: last ? last.balance : null, statementDate: last?.date || null, difference: last ? (paise(book) - paise(last.balance)) / 100 : null, ledger, txns };
 }
 
-module.exports = { gstTypeOf, iso, today, num, sum, range, ids, inRange, companiesFor, positions, addUp, byMonth, invoices, expenses, entries, members, currentRule, withdrawals, overview, tax, profit, bank, reconciliation, GST_NAME };
+module.exports = { financeState, gstTypeOf, iso, today, num, sum, range, ids, inRange, companiesFor, positions, addUp, byMonth, invoices, expenses, entries, members, currentRule, withdrawals, overview, tax, profit, bank, reconciliation, GST_NAME };
