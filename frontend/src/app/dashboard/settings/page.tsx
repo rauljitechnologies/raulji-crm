@@ -12,7 +12,7 @@ export default function SettingsPage() {
   const { toast, ToastContainer } = useToast();
 
   const [profile, setProfile] = useState({
-    name:'', logo:'', phone:'', email:'', website:'', gst:'', udyamNumber:'',
+    name:'', logo:'', phone:'', email:'', website:'', gst:'', panNumber:'', udyamNumber:'',
     address: { line1:'', city:'', state:'', pincode:'', country:'India' }
   });
   const [bank, setBank] = useState({
@@ -40,7 +40,7 @@ export default function SettingsPage() {
       const a    = d.address || {};
       const bd   = d.bankDetails || {};
       const s    = d.settings || {};
-      setProfile({ name:d.name||'', logo:d.logo||'', phone:d.phone||'', email:d.email||'', website:d.website||'', gst:d.gst||'', udyamNumber:s.udyamNumber||'', address:{line1:a.line1||'',city:a.city||'',state:a.state||'',pincode:a.pincode||'',country:a.country||'India'} });
+      setProfile({ name:d.name||'', logo:d.logo||'', phone:d.phone||'', email:d.email||'', website:d.website||'', gst:d.gst||'', panNumber:s.panNumber||'', udyamNumber:s.udyamNumber||'', address:{line1:a.line1||'',city:a.city||'',state:a.state||'',pincode:a.pincode||'',country:a.country||'India'} });
       setBank({ bankName:bd.bankName||'', accountNumber:bd.accountNumber||'', ifsc:bd.ifsc||'', accountName:bd.accountName||'', upiId:bd.upiId||'', paymentTerms:bd.paymentTerms||'Net 30', qrCode:bd.qrCode||'' });
       setGeneral({ currency:s.currency||'INR', timezone:s.timezone||'Asia/Kolkata', gstRate:String(s.gstRate||18), invoicePrefix:s.invoicePrefix||'INV', quotationPrefix:s.quotationPrefix||'QT' });
       setIntegrations({
@@ -58,7 +58,7 @@ export default function SettingsPage() {
     setSaving(true);
     try {
       await companyApi.update(cid, { name: profile.name });
-      await companyApi.updateSettings(cid, { phone:profile.phone, email:profile.email, website:profile.website, gst:profile.gst, logo:profile.logo, address:profile.address, udyamNumber:profile.udyamNumber });
+      await companyApi.updateSettings(cid, { phone:profile.phone, email:profile.email, website:profile.website, gst:profile.gst, logo:profile.logo, address:profile.address, panNumber:profile.panNumber.trim().toUpperCase(), udyamNumber:profile.udyamNumber });
       setCoData((d:any) => ({ ...d, logo: profile.logo, name: profile.name }));
       toast('Company profile saved!');
     } catch(e:any){ toast(e.message,'err'); } finally { setSaving(false); }
@@ -180,6 +180,7 @@ export default function SettingsPage() {
                   <div className="grid grid-cols-2 gap-3">
                     <Input label="Company Name *" value={profile.name}    onChange={e=>setProfile(p=>({...p,name:e.target.value}))}    placeholder="Raulji Technologies Pvt Ltd" />
                     <Input label="GSTIN"          value={profile.gst}     onChange={e=>setProfile(p=>({...p,gst:e.target.value}))}     placeholder="24AAPL0000A1Z5" />
+                    <Input label="PAN Number (Income Tax)" value={profile.panNumber} onChange={e=>setProfile(p=>({...p,panNumber:e.target.value.toUpperCase()}))} placeholder="AAPCR1234K" maxLength={10} />
                     <Input label="Phone"          value={profile.phone}   onChange={e=>setProfile(p=>({...p,phone:e.target.value}))}   placeholder="+91 98765 43210" />
                     <Input label="Email"          value={profile.email}   onChange={e=>setProfile(p=>({...p,email:e.target.value}))}   placeholder="billing@raulji.com" />
                     <Input label="Website"        value={profile.website} onChange={e=>setProfile(p=>({...p,website:e.target.value}))} placeholder="https://rauljitechnologies.com" className="col-span-2" />

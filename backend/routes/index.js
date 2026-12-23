@@ -18,6 +18,7 @@ const seo       = require('../controllers/seoController');
 const expense   = require('../controllers/expenseController');
 const finance   = require('../controllers/financeController');
 const payroll   = require('../controllers/payrollController');
+const hub       = require('../controllers/financeHubController');
 
 // Shorthand: authenticate + verify company ownership
 const authCo = [authenticate, requireCompanyAccess];
@@ -96,6 +97,7 @@ router.get(   '/companies/:companyId/invoices/:id',           ...authCo, invoice
 router.put(   '/companies/:companyId/invoices/:id',           ...authCo, invoice.updateInvoice);
 router.delete('/companies/:companyId/invoices/:id',           ...authCo, invoice.removeInvoice);
 router.put(   '/companies/:companyId/invoices/:id/assign',    ...authCo, requireRole(['SUPER_ADMIN']), invoice.assignInvoice);
+router.put(   '/companies/:companyId/invoices/:id/finance',   ...authCo, requireRole(['SUPER_ADMIN', 'ADMIN']), invoice.assignFinance);
 router.put(   '/companies/:companyId/invoices/:id/mark-paid', ...authCo, invoice.markPaid);
 router.post(  '/companies/:companyId/invoices/:id/send',      ...authCo, invoice.sendInvoice);
 router.get(   '/companies/:companyId/invoices/:id/pdf',       ...authCo, invoice.getInvoicePdf);
@@ -184,5 +186,55 @@ router.put(   '/companies/:companyId/payslips/:id',             ...authAdmin, pa
 router.delete('/companies/:companyId/payslips/:id',             ...authAdmin, payroll.deletePayslip);
 router.get(   '/companies/:companyId/payslips/:id/view',        ...authAdmin, payroll.viewPayslip);
 router.get(   '/companies/:companyId/payslips/:id/pdf',         ...authAdmin, payroll.getPayslipPdf);
+
+// ── Finance Hub ───────────────────────────────────────────────────────────────
+// Reads take ?companyId= (or ALL) and are limited to the companies of the login.
+router.get('/finance-hub/me', authenticate, hub.me);   // a member's own statement
+const hubAll = [authenticate, requireRole(['SUPER_ADMIN', 'ADMIN'])];
+for (const k of ['setup', 'overview', 'invoices', 'expenses', 'entries', 'tax', 'profit', 'bank'])
+  router.get(`/finance-hub/${k}`, ...hubAll, hub[k]);
+router.get( '/finance-hub/audit',         ...hubAll, hub.auditLog);
+router.get( '/finance-hub/reports',       ...hubAll, hub.reportList);
+router.get( '/finance-hub/reports/:key',  ...hubAll, hub.report);
+router.post('/finance-hub/members',       ...hubAll, hub.saveMember);
+router.put( '/finance-hub/members/:id',   ...hubAll, hub.saveMember);
+
+const FH = '/companies/:companyId/finance-hub';
+router.post(`${FH}/invoices/:id/import`,         ...authAdmin, hub.importInvoice);
+router.post(`${FH}/invoices/:id/remove`,         ...authAdmin, hub.removeInvoice);
+router.post(`${FH}/invoices/:id/receipts`,       ...authAdmin, hub.recordReceipt);
+router.post(`${FH}/receipts/:id/reverse`,        ...authAdmin, hub.reverseReceipt);
+router.put( `${FH}/receipts/:id/tds`,            ...authAdmin, hub.updateTds);
+router.post(`${FH}/expenses`,                    ...authAdmin, hub.createExpense);
+router.put( `${FH}/expenses/:id`,                ...authAdmin, hub.editExpense);
+router.post(`${FH}/expenses/:id/pay`,            ...authAdmin, hub.payExpense);
+router.post(`${FH}/expenses/:id/reverse`,        ...authAdmin, hub.reverseExpense);
+router.post(`${FH}/entries`,                     ...authAdmin, hub.createEntry);
+router.post(`${FH}/entries/:id/settle`,          ...authAdmin, hub.settleEntry);
+router.post(`${FH}/entries/:id/reverse`,         ...authAdmin, hub.reverseEntry);
+router.post(`${FH}/gst/pay`,                     ...authAdmin, hub.payGst);
+router.post(`${FH}/gst/file`,                    ...authAdmin, hub.fileGst);
+router.put( `${FH}/bank-balance`,                ...authAdmin, hub.setBankBalance);
+router.post(`${FH}/bank-accounts`,               ...authAdmin, hub.createBankAccount);
+router.put( `${FH}/bank-accounts/:id`,           ...authAdmin, hub.updateBankAccount);
+router.get( `${FH}/bank-accounts/:id/reconcile`, ...authAdmin, hub.reconciliation);
+router.post(`${FH}/bank-accounts/:id/statement`, ...authAdmin, hub.uploadStatement);
+router.post(`${FH}/bank-accounts/:id/match`,     ...authAdmin, hub.matchBank);
+router.post(`${FH}/transfers`,                   ...authAdmin, hub.transfer);
+router.post(`${FH}/members`,                     ...authAdmin, hub.addMember);
+router.post(`${FH}/shares`,                      ...authAdmin, hub.setShares);
+router.get( `${FH}/distributions/preview`,       ...authAdmin, hub.previewDistribution);
+router.post(`${FH}/distributions`,               ...authAdmin, hub.distribute);
+router.post(`${FH}/distributions/:id/reverse`,   ...authAdmin, hub.reverseDistribution);
+router.post(`${FH}/drawings`,                    ...authAdmin, hub.recordDrawing);
+router.put( `${FH}/drawings/:id`,                ...authAdmin, hub.editDrawing);
+router.post(`${FH}/withdrawals`,                 ...authAdmin, hub.requestWithdrawal);
+router.post(`${FH}/withdrawals/:id/:action`,     ...authAdmin, hub.withdrawalAction);
+router.put( `${FH}/settings`,                    ...authAdmin, hub.saveSettings);
+router.put( `${FH}/categories`,                  ...authAdmin, hub.saveCategory);
+router.put( `${FH}/custom-fields`,               ...authAdmin, hub.saveCustomField);
+router.get( `${FH}/attachments`,                 ...authAdmin, hub.attachments);
+router.post(`${FH}/attachments`,                 ...authAdmin, hub.attach);
+router.get( `${FH}/attachments/:id/file`,        ...authAdmin, hub.attachmentFile);
 
 module.exports = router;

@@ -1,5 +1,6 @@
 // backend/services/pdfService.js  — Corporate PDF (table-based layout for Puppeteer compatibility)
 'use strict';
+const { paymentsOf } = require('../lib/invoicePayments');
 const prisma = require('../lib/prisma');
 
 const inr = (n) => '&#8377;' + (+(n || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -37,6 +38,10 @@ function buildHtml(data, type, opts = {}) {
   const co          = data.company    || {};
   const addr        = co.address      || {};
   const udyamNumber = (co.settings?.udyamNumber || '').trim();
+  // Seller PAN: explicit setting, else derived from a valid GSTIN (chars 3–12 are the PAN)
+  const panFromGst  = g => (g && /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]{3}$/i.test(g.trim())) ? g.trim().slice(2, 12).toUpperCase() : '';
+  const coPan       = (co.settings?.panNumber || '').trim().toUpperCase() || panFromGst(co.gst);
+  const clientPan   = (data.clientPan || '').trim().toUpperCase() || panFromGst(data.clientGst);
   // Per-field fallback: an invoice snapshot with blank fields (e.g. saved from the edit
   // modal) must not hide the company's current bank details.
   const snapBank = (isInv && data.bankDetails) || {};
@@ -200,12 +205,26 @@ function buildHtml(data, type, opts = {}) {
   // ── Paid / Balance rows ───────────────────────────────────
   // opts.original → render the original invoice (full amount, no payment applied)
   const paidAmt = isInv && !opts.original ? (data.paidAmount || 0) : 0;
-  const balance = Math.max(0, (data.grandTotal || 0) - paidAmt);
-  const paidRows = isInv && paidAmt > 0 ? `
+  const tdsCut  = paidAmt > 0 ? (data.tdsAmount || 0) : 0;
+  const balance = Math.max(0, Math.round(((data.grandTotal || 0) - paidAmt - tdsCut) * 100) / 100);
+  const parts   = paidAmt > 0 ? paymentsOf(data) : [];
+  const paidRows = isInv && paidAmt > 0 ? `${balance > 0 ? `
+    <tr style="background:#f8fafc">
+      <td colspan="${lc}" style="padding:8px 14px;text-align:right;font-size:13px;color:#1e293b;font-weight:600">Grand Total</td>
+      <td colspan="2" style="padding:8px 14px;text-align:right;font-size:13px;color:#1e293b;font-weight:700">${inr(data.grandTotal)}</td>
+    </tr>` : ''}${parts.length > 1 ? parts.map((p, i) => `
+    <tr style="background:#fff">
+      <td colspan="${lc}" style="padding:8px 14px;text-align:right;font-size:13px;color:#64748b;font-weight:500">Payment ${i + 1}, ${new Date(p.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })}</td>
+      <td colspan="2" style="padding:8px 14px;text-align:right;font-size:13px;color:#64748b;font-weight:700">${inr(p.amount)}</td>
+    </tr>`).join('') : ''}
     <tr style="background:#f0fdf4">
       <td colspan="${lc}" style="padding:8px 14px;text-align:right;font-size:13px;color:#16a34a;font-weight:600">Amount Paid</td>
       <td colspan="2" style="padding:8px 14px;text-align:right;font-size:13px;color:#16a34a;font-weight:700">${inr(paidAmt)}</td>
-    </tr>
+    </tr>${tdsCut > 0 ? `
+    <tr style="background:#f5f3ff">
+      <td colspan="${lc}" style="padding:8px 14px;text-align:right;font-size:13px;color:#7c3aed;font-weight:600">TDS Deducted</td>
+      <td colspan="2" style="padding:8px 14px;text-align:right;font-size:13px;color:#7c3aed;font-weight:700">${inr(tdsCut)}</td>
+    </tr>` : ''}
     <tr style="background:#fef2f2">
       <td colspan="${lc}" style="padding:8px 14px;text-align:right;font-size:13px;color:#dc2626;font-weight:600">Balance Due</td>
       <td colspan="2" style="padding:8px 14px;text-align:right;font-size:13px;color:#dc2626;font-weight:700">${inr(balance)}</td>
@@ -292,6 +311,7 @@ function buildHtml(data, type, opts = {}) {
       <table cellpadding="0" cellspacing="0" style="margin-top:12px">
         <tr><td style="font-size:17px;font-weight:800;color:#0f172a;padding-bottom:3px">${co.name || ''}</td></tr>
         ${co.gst      ? `<tr><td style="font-size:11px;color:#64748b;padding-bottom:2px">GSTIN: <b>${co.gst}</b>${coStateName ? ' <span style="color:#3199d4">(' + coStateName + ')</span>' : ''}</td></tr>` : ''}
+        ${coPan       ? `<tr><td style="font-size:11px;color:#64748b;padding-bottom:2px">PAN: <b>${coPan}</b></td></tr>` : ''}
         ${udyamNumber ? `<tr><td style="font-size:11px;color:#64748b;padding-bottom:2px">Udyam Reg: <b style="color:#16a34a">${udyamNumber}</b></td></tr>` : ''}
         ${coAddrLine  ? `<tr><td style="font-size:11px;color:#64748b;padding-bottom:2px;max-width:220px">${coAddrLine}</td></tr>` : ''}
         ${co.phone   ? `<tr><td style="font-size:11px;color:#64748b;padding-bottom:2px">Tel: ${co.phone}</td></tr>` : ''}
@@ -339,6 +359,7 @@ function buildHtml(data, type, opts = {}) {
       <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:#94a3b8;margin-bottom:10px">BILL TO</div>
       <div style="font-size:15px;font-weight:800;color:#0f172a;margin-bottom:4px">${data.clientName || ''}</div>
       ${data.clientGst     ? `<div style="font-size:11px;color:#64748b;margin-bottom:3px">GSTIN: <b>${data.clientGst}</b>${clientStateName ? ' <span style="color:#64748b">(' + clientStateName + ')</span>' : ''}</div>` : ''}
+      ${clientPan          ? `<div style="font-size:11px;color:#64748b;margin-bottom:3px">PAN: <b>${clientPan}</b></div>` : ''}
       ${data.clientAddress ? `<div style="font-size:12px;color:#475569;margin-bottom:4px;line-height:1.5">${data.clientAddress}</div>` : ''}
       ${data.clientEmail   ? `<div style="font-size:12px;color:#3199d4;margin-bottom:2px">${data.clientEmail}</div>` : ''}
       ${data.clientPhone   ? `<div style="font-size:12px;color:#475569">${data.clientPhone}</div>` : ''}
@@ -349,6 +370,7 @@ function buildHtml(data, type, opts = {}) {
       <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:#3199d4;margin-bottom:10px">FROM</div>
       <div style="font-size:14px;font-weight:800;color:#0f172a;margin-bottom:4px">${co.name || ''}</div>
       ${co.gst      ? `<div style="font-size:11px;color:#64748b;margin-bottom:3px">GSTIN: ${co.gst}</div>` : ''}
+      ${coPan       ? `<div style="font-size:11px;color:#64748b;margin-bottom:3px">PAN: ${coPan}</div>` : ''}
       ${udyamNumber ? `<div style="font-size:11px;color:#16a34a;font-weight:600;margin-bottom:3px">Udyam: ${udyamNumber}</div>` : ''}
       ${co.phone    ? `<div style="font-size:11px;color:#64748b;margin-bottom:2px">${co.phone}</div>` : ''}
       ${co.email  ? `<div style="font-size:11px;color:#3199d4;margin-bottom:2px">${co.email}</div>` : ''}

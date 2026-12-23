@@ -12,6 +12,7 @@
     "db:seed": "node prisma/seed.js",
     "db:studio": "npx prisma studio",
     "db:reset": "npx prisma migrate reset --force && node prisma/seed.js",
+    "test:finance": "bash tests/finance/run.sh",
     "backup": "node backend/scripts/runBackup.js",
     "postinstall": "npx prisma generate"
   },

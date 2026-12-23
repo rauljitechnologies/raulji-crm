@@ -162,10 +162,12 @@ exports.updatePermissions = async (req, res) => {
     // which also covers multi-company users whose primary companyId is null.
     const member = await prisma.user.findFirst({
       where: { userId, OR: [{ companyId }, { companies: { some: { companyId } } }] },
-      select: { userId: true },
+      select: { userId: true, permissions: true },
     });
     if (!member) return res.status(404).json({ success: false, error: { message: 'User is not a member of this company.' } });
 
+    // The Finance Hub only lock is not one of these switches, so saving them never lifts it
+    if (member.permissions?.hubOnly === true) sanitized.hubOnly = true;
     await prisma.user.update({ where: { userId }, data: { permissions: sanitized } });
     return res.json({ success: true, message: 'Permissions updated.' });
   } catch { return res.status(500).json({ success: false, error: { message: 'Update failed.' } }); }

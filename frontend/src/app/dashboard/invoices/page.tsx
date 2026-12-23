@@ -432,7 +432,7 @@ function AnalyticsView({ allInvoices, companies, cid }: { allInvoices: any[]; co
 // ─── Create invoice form ──────────────────────────────────────
 function emptyForm() {
   return {
-    clientName: '', clientEmail: '', clientPhone: '', clientGst: '', clientAddress: '',
+    clientName: '', clientEmail: '', clientPhone: '', clientGst: '', clientPan: '', clientAddress: '',
     invoiceDate: new Date().toISOString().slice(0, 10),
     dueDate: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
     paymentTerms: 'Net 30', notes: '',
@@ -582,6 +582,20 @@ export default function InvoicesPage() {
     finally { loadingMoreRef.current = false; setLoadingMore(false); }
   };
 
+  // Assigning puts the invoice's bill into the Finance Hub accounts; pressing again takes it out
+  const [finBusy, setFinBusy] = useState('');
+  const toggleFinance = async (inv: any) => {
+    const on = inv.finance === 'NO';
+    if (inv.finance === 'ADDED' && !window.confirm(`Take ${inv.invoiceNumber} out of the Finance Hub? Its payments there go too, and come back if you assign it again.`)) return;
+    setFinBusy(inv.invoiceId);
+    try {
+      const { finance, restored, dropped } = await invoiceApi.finance(inv._companyId || cid, inv.invoiceId, on);
+      setAllInvoices(prev => prev.map(i => i.invoiceId === inv.invoiceId ? { ...i, finance } : i));
+      toast(finance === 'ADDED' ? `${inv.invoiceNumber} is now counted in Finance${restored ? ', with its earlier payments' : ''}.${dropped ? ' The bill has changed, so enter its payment again.' : ''}` : finance === 'YES' ? `${inv.invoiceNumber} is a draft. Finance will count it once it is sent.` : `${inv.invoiceNumber} removed from Finance.`);
+    } catch (e: any) { toast(e.message, 'err'); }
+    finally { setFinBusy(''); }
+  };
+
   const openClientHistory = async (name: string, invCompanyId?: string) => {
     const targetCid = invCompanyId || (cid !== 'ALL' ? cid : '');
     if (!targetCid) return;
@@ -703,6 +717,7 @@ export default function InvoicesPage() {
       clientEmail:   c.email   || '',
       clientPhone:   c.phone   || '',
       clientGst:     c.gst     || '',
+      clientPan:     c.pan     || '',
       clientAddress: addr || c.address || '',
     }));
     setClientSearch(c.name || '');
@@ -985,7 +1000,7 @@ export default function InvoicesPage() {
                     {invoices.map((inv: any) => {
                       const isOverdue = inv.status === 'SENT' && inv.dueDate && new Date(inv.dueDate) < new Date();
                       const displayS  = isOverdue ? 'OVERDUE' : inv.status;
-                      const balance   = (inv.grandTotal || 0) - (inv.paidAmount || 0);
+                      const balance   = (inv.grandTotal || 0) - (inv.paidAmount || 0) - (inv.tdsAmount || 0);
                       const invCid    = inv._companyId || cid;
                       const EDGE: Record<string, string> = {
                         PAID: 'var(--success)', OVERDUE: 'var(--danger)', PARTIAL: 'var(--warning)',
@@ -1034,8 +1049,8 @@ export default function InvoicesPage() {
                               <div style={{ fontSize: 10.5, color: '#8B5CF6', marginTop: 2, fontWeight: 600 }}>TDS {inr(inv.tdsAmount)} ({inv.tdsRate}%)</div>
                             )}
                             {inv.status === 'PAID' && <div style={{ fontSize: 10.5, color: 'var(--success-ink)', fontWeight: 600, marginTop: 2 }}>✓ Fully Paid</div>}
-                            {inv.status === 'PARTIAL' && balance > 0 && <div style={{ fontSize: 10.5, color: 'var(--warning-ink)', marginTop: 2 }}>Due {inr(balance)}</div>}
-                            {inv.paidAmount > 0 && !['PAID'].includes(inv.status) && <div style={{ fontSize: 10.5, color: 'var(--text-3)' }}>Paid {inr(inv.paidAmount)}</div>}
+                            {inv.status === 'PARTIAL' && balance > 0 && <div style={{ fontSize: 10.5, color: 'var(--danger-ink)', fontWeight: 600, marginTop: 2 }}>Total due {inr(balance)}</div>}
+                            {inv.paidAmount > 0 && <div style={{ fontSize: 10.5, color: 'var(--text-3)' }}>Received {inr(inv.paidAmount)}</div>}
                           </td>
                           {/* Status */}
                           <td className="px-4 py-3"><StatusBadge s={displayS} /></td>
@@ -1049,10 +1064,9 @@ export default function InvoicesPage() {
                             {inv.paymentMethod ? (
                               <div>
                                 <div className="capitalize" style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--text)' }}>{inv.paymentMethod.replace(/_/g, ' ')}</div>
-                                {inv.transactionId && <div className="font-mono truncate" style={{ fontSize: 10, color: 'var(--text-3)', maxWidth: 112 }}>{inv.transactionId}</div>}
-                                {inv.paidAt && (
-                                  <div style={{ fontSize: 10.5, color: 'var(--success-ink)', fontWeight: 500, marginTop: 2 }}>Received: {dateStr(inv.paidAt)}</div>
-                                )}
+                                {(inv.payments || []).map((p: any) => (
+                                  <div key={p.id} style={{ fontSize: 10.5, color: 'var(--success-ink)', fontWeight: 500, marginTop: 2, whiteSpace: 'nowrap' }}>{inr(p.amount)} <span style={{ color: 'var(--text-3)' }}>{dateStr(p.date)}</span></div>
+                                ))}
                                 {inv.tdsAmount > 0 && (
                                   <div className="flex items-center gap-1" style={{ fontSize: 10.5, color: '#8B5CF6', fontWeight: 600, marginTop: 2 }}>
                                     <span style={{ width: 5, height: 5, borderRadius: '50%', background: '#8B5CF6', display: 'inline-block', flexShrink: 0 }} />
@@ -1071,7 +1085,11 @@ export default function InvoicesPage() {
                               )}
                               {!['PAID','CANCELLED'].includes(inv.status) && (
                                 <button onClick={() => setPaidInv(inv)} title="Mark Paid" className="act-btn"
-                                  style={{ background: 'var(--success-soft)', color: 'var(--success-ink)' }}>Paid</button>
+                                  style={{ background: 'var(--success-soft)', color: 'var(--success-ink)' }}>{inv.status === 'PARTIAL' ? 'Add payment' : 'Paid'}</button>
+                              )}
+                              {inv.status === 'PAID' && (
+                                <button onClick={() => setPaidInv(inv)} title="See, correct or remove payments" className="act-btn"
+                                  style={{ background: 'var(--warning-soft)', color: 'var(--warning-ink)' }}>Payments</button>
                               )}
                               {(isSuperAdmin || inv.status !== 'CANCELLED') && (
                                 <button onClick={() => setEditInv(inv)} title="Edit" className="act-btn"
@@ -1081,6 +1099,13 @@ export default function InvoicesPage() {
                                 <button onClick={() => setAssignInv(inv)} title={inv.assignedUserIds?.length ? `Assigned to ${inv.assignedUserIds.length} user(s)` : 'Assign to users'}
                                   className="act-btn" style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}>
                                   Assign{inv.assignedUserIds?.length ? ` (${inv.assignedUserIds.length})` : ''}
+                                </button>
+                              )}
+                              {inv.finance && (inv.finance !== 'NO' || inv.status !== 'CANCELLED') && (
+                                <button onClick={() => toggleFinance(inv)} disabled={finBusy === inv.invoiceId} aria-pressed={inv.finance !== 'NO'}
+                                  title={inv.finance === 'ADDED' ? 'Counted in the Finance Hub. Click to take it out.' : inv.finance === 'YES' ? 'Assigned. Finance counts it once it is sent. Click to undo.' : 'Count this invoice in the Finance Hub'} className="act-btn"
+                                  style={inv.finance === 'ADDED' ? { background: 'var(--success-soft)', color: 'var(--success-ink)' } : inv.finance === 'YES' ? { background: 'var(--warning-soft)', color: 'var(--warning-ink)' } : { background: 'var(--surface-2)', color: 'var(--text-2)' }}>
+                                  {inv.finance === 'ADDED' ? '✓ In Finance' : inv.finance === 'YES' ? '✓ Finance, draft' : 'Finance'}
                                 </button>
                               )}
                               {!['PAID','CANCELLED'].includes(inv.status) && (
@@ -1417,6 +1442,7 @@ export default function InvoicesPage() {
             <div className="grid grid-cols-2 gap-3">
               <Input label="Client Name *"    value={form.clientName}    onChange={e => setForm(f => ({ ...f, clientName:    e.target.value }))} placeholder="Rahul Sharma / Ariya Corp" />
               <Input label="Client GSTIN"     value={form.clientGst}     onChange={e => setForm(f => ({ ...f, clientGst:     e.target.value }))} placeholder="27AAAA0000A1Z5" />
+              <Input label="Client PAN"       value={form.clientPan}     onChange={e => setForm(f => ({ ...f, clientPan:     e.target.value.toUpperCase() }))} placeholder="AAAAA0000A" maxLength={10} />
               <Input label="Client Email"     value={form.clientEmail}   onChange={e => setForm(f => ({ ...f, clientEmail:   e.target.value }))} placeholder="client@example.com" />
               <Input label="Client Phone"     value={form.clientPhone}   onChange={e => setForm(f => ({ ...f, clientPhone:   e.target.value }))} placeholder="+91 98765 43210" />
             </div>

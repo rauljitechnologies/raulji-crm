@@ -2,6 +2,11 @@
 
 const prisma = require('../lib/prisma');
 const pdfSvc  = require('../services/pdfService');
+const { financeState } = require('../services/finance/hub');
+const accounts = require('../services/finance/posting');
+const { randomUUID } = require('crypto');
+const { Prisma } = require('@prisma/client');
+const { paymentsOf, totalsOf, round2 } = require('../lib/invoicePayments');
 
 const calcTotals = (items) => {
   let subtotal = 0, totalGst = 0, totalDiscount = 0;
@@ -80,10 +85,12 @@ exports.getInvoices = async (req, res) => {
       prisma.invoice.count({ where }),
       prisma.invoice.groupBy({ by: ['status'], where: { companyId }, _count: { status: true }, _sum: { grandTotal: true } })
     ]);
+    // Admins see whether each invoice is assigned to the Finance Hub
+    const finance = scope.OR ? {} : await financeState(companyId, invoices);
     const summaryMap = {};
     summary.forEach(s => { summaryMap[s.status.toLowerCase()] = { count: s._count.status, amount: s._sum.grandTotal || 0 }; });
     const safeLimit = Math.max(+limit || 100, 1);
-    return res.json({ success: true, data: { invoices, pagination: { total, page: +page, limit: safeLimit, pages: Math.ceil(total / safeLimit) }, summary: summaryMap } });
+    return res.json({ success: true, data: { invoices: invoices.map(i => ({ ...i, payments: paymentsOf(i), finance: finance[i.invoiceId] || null })), pagination: { total, page: +page, limit: safeLimit, pages: Math.ceil(total / safeLimit) }, summary: summaryMap } });
   } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
 };
 
@@ -95,7 +102,7 @@ exports.getInvoice = async (req, res) => {
       include: { company: { select: { name:true, logo:true, gst:true, address:true, phone:true, email:true, website:true, bankDetails:true } } }
     });
     if (!inv) return res.status(404).json({ success: false, error: { message: 'Not found.' } });
-    return res.json({ success: true, data: inv });
+    return res.json({ success: true, data: { ...inv, payments: paymentsOf(inv) } });
   } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
 };
 
@@ -105,7 +112,7 @@ exports.createInvoice = async (req, res) => {
     const { companyId } = req.params;
     const {
       leadId, clientName, clientEmail, clientPhone,
-      clientGst, clientAddress, invoiceDate, dueDate,
+      clientGst, clientPan, clientAddress, invoiceDate, dueDate,
       currency = 'INR', items = [],
       paymentTerms = 'Net 30', bankDetails, notes
     } = req.body;
@@ -121,6 +128,7 @@ exports.createInvoice = async (req, res) => {
         clientEmail:    clientEmail   || null,
         clientPhone:    clientPhone   || null,
         clientGst:      clientGst     || null,
+        clientPan:      clientPan ? String(clientPan).trim().toUpperCase() : null,
         clientAddress:  clientAddress || null,
         invoiceDate:    invoiceDate   ? new Date(invoiceDate) : new Date(),
         invoiceDate:    invoiceDate   ? new Date(invoiceDate) : new Date(),
@@ -168,6 +176,7 @@ exports.updateInvoice = async (req, res) => {
     if (b.clientEmail   !== undefined) updateData.clientEmail   = b.clientEmail;
     if (b.clientPhone   !== undefined) updateData.clientPhone   = b.clientPhone;
     if (b.clientGst     !== undefined) updateData.clientGst     = b.clientGst;
+    if (b.clientPan     !== undefined) updateData.clientPan     = b.clientPan ? String(b.clientPan).trim().toUpperCase() : null;
     if (b.clientAddress !== undefined) updateData.clientAddress = b.clientAddress;
     if (b.invoiceDate   !== undefined) updateData.invoiceDate   = new Date(b.invoiceDate);
     if (b.dueDate       !== undefined) updateData.dueDate       = new Date(b.dueDate);
@@ -194,6 +203,7 @@ exports.updateInvoice = async (req, res) => {
     }
     const result = await prisma.invoice.updateMany({ where: { invoiceId: id, companyId, ...ownerScope(req) }, data: updateData });
     if (!result.count) return res.status(404).json({ success: false, error: { message: 'Invoice not found or not permitted.' } });
+    await addIfAssigned(id, req.user?.userId);
     return res.json({ success: true, message: 'Updated.' });
   } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
 };
@@ -235,6 +245,45 @@ exports.assignInvoice = async (req, res) => {
   } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
 };
 
+// ── ASSIGN TO FINANCE (ADMIN) ─────────────────────────────────
+// Assigning puts the invoice's bill into the Finance Hub accounts; a draft waits
+// until it is sent. Taking the assignment back takes the bill out again.
+exports.assignFinance = async (req, res) => {
+  const refuse = (message) => res.status(409).json({ success: false, error: { message } });
+  try {
+    const { id, companyId } = req.params, on = req.body.inFinance === true, where = { invoiceId: id };
+    const inv = await prisma.invoice.findFirst({ where: { invoiceId: id, companyId } });
+    if (!inv) return res.status(404).json({ success: false, error: { message: 'Invoice not found.' } });
+    const state = (await financeState(companyId, [inv]))[id];
+    if (!state) return refuse('This company is not in the Finance Hub.');
+    if (on && inv.status === 'CANCELLED') return refuse('A cancelled invoice cannot be assigned to Finance.');
+    let paid = {};
+    if (on && state !== 'ADDED') {
+      await prisma.invoice.update({ where, data: { inFinance: true } });
+      try { if (inv.status !== 'DRAFT') paid = await accounts.postInvoice(companyId, id, req.user.userId); }
+      catch (err) { await prisma.invoice.update({ where, data: { inFinance: inv.inFinance } }); throw err; }
+    }
+    if (!on) {
+      if (state === 'ADDED') await accounts.reverseInvoice(companyId, id, { reason: 'Finance assignment removed on the CRM Invoices page' }, req.user.userId);
+      await prisma.invoice.update({ where, data: { inFinance: false } });
+    }
+    return res.json({ success: true, data: { finance: !on ? 'NO' : inv.status === 'DRAFT' && state !== 'ADDED' ? 'YES' : 'ADDED', restored: paid.restored || 0, dropped: paid.dropped || 0 } });
+  } catch (err) {
+    if (err.name === 'FinanceError') return refuse(err.message);
+    return res.status(500).json({ success: false, error: { message: err.message } });
+  }
+};
+
+// An assigned draft enters the accounts once it is sent or paid. An invoice already
+// there is never touched, and a problem here never stops the CRM's own action.
+const addIfAssigned = async (invoiceId, userId) => {
+  try {
+    const inv = await prisma.invoice.findUnique({ where: { invoiceId } });
+    if (!inv?.inFinance || ['DRAFT', 'CANCELLED'].includes(inv.status)) return;
+    if ((await financeState(inv.companyId, [inv]))[invoiceId] === 'YES') await accounts.postInvoice(inv.companyId, invoiceId, userId);
+  } catch (err) { console.error('[invoice] not added to the Finance Hub:', invoiceId, err.message); }
+};
+
 // ── DELETE / CANCEL ───────────────────────────────────────────
 exports.removeInvoice = async (req, res) => {
   try {
@@ -245,22 +294,49 @@ exports.removeInvoice = async (req, res) => {
 };
 
 // ── MARK PAID ─────────────────────────────────────────────────
+// mode 'add' records one more payment, 'edit' corrects one and 'remove' takes one out.
+// Without a mode the amount replaces everything received before, as API users expect.
+async function savePayment(req, res, inv) {
+  const { mode, paymentId, paidAmount, tdsAmount, paymentMethod, transactionId, paymentDate, notes } = req.body;
+  const refuse = (code, message) => res.status(code).json({ success: false, error: { message } });
+  if (inv.status === 'CANCELLED') return refuse(409, 'A cancelled invoice cannot take a payment.');
+  const old = paymentsOf(inv), one = old.find((p) => p.id === paymentId);
+  if (mode !== 'add' && !one) return refuse(404, 'This payment is no longer there. Refresh and try again.');
+  let list = old.filter((p) => mode === 'add' || p !== one);
+  if (mode !== 'remove') {
+    const amount = round2(paidAmount), tds = round2(tdsAmount), date = paymentDate ? new Date(paymentDate) : new Date(), clean = (v) => String(v || '').trim().slice(0, 500) || null;
+    if (!(amount > 0) || !Number.isFinite(amount) || !(tds >= 0) || !Number.isFinite(tds)) return refuse(400, 'Enter a valid amount.');
+    if (isNaN(date)) return refuse(400, 'Enter a valid payment date.');
+    list = [...list, { id: one?.id || randomUUID(), date: date.toISOString(), amount, tds, method: clean(paymentMethod), reference: clean(transactionId), notes: clean(notes) }];
+  }
+  const { due, data } = totalsOf(inv, list);
+  // A rupee of rounding is allowed
+  if (mode !== 'remove' && due < -1) return refuse(400, `This is ₹${-due} more than the invoice amount.`);
+  // Saved only if nobody else changed the invoice meanwhile, so a double click counts once
+  const { count } = await prisma.invoice.updateMany({ where: { invoiceId: inv.invoiceId, paidAmount: inv.paidAmount, tdsAmount: inv.tdsAmount, updatedAt: inv.updatedAt }, data });
+  if (!count) return refuse(409, 'This invoice was just changed. Refresh and try again.');
+  await addIfAssigned(inv.invoiceId, req.user?.userId);
+  return res.json({ success: true, data: { status: data.status, paidAmount: data.paidAmount || 0, tdsAmount: data.tdsAmount || 0, due: Math.max(0, due), payments: data.payments } });
+}
+
 exports.markPaid = async (req, res) => {
   try {
     const { companyId, id } = req.params;
     const { paidAmount, paymentMethod, transactionId, paymentDate, tdsAmount, tdsRate } = req.body;
     const inv    = await prisma.invoice.findFirst({ where: { invoiceId: id, companyId, ...ownerScope(req) } });
     if (!inv) return res.status(404).json({ success: false, error: { message: 'Not found.' } });
+    if (['add', 'edit', 'remove'].includes(req.body.mode)) return await savePayment(req, res, inv);
     const tds     = +(tdsAmount || 0);
     const paid    = +(paidAmount || (inv.grandTotal - tds));
     const cleared = paid + tds;                                        // cash received + TDS credit
     const status  = cleared >= inv.grandTotal ? 'PAID' : 'PARTIAL';
     const resolvedPaidAt = paymentDate ? new Date(paymentDate) : new Date();
-    const upd    = { paidAmount: paid, status, paidAt: resolvedPaidAt };
+    const upd    = { paidAmount: paid, status, paidAt: resolvedPaidAt, payments: Prisma.DbNull };
     if (paymentMethod !== undefined) upd.paymentMethod = paymentMethod;
     if (transactionId !== undefined) upd.transactionId = transactionId;
     if (tds > 0)                     { upd.tdsAmount = tds; upd.tdsRate = +(tdsRate || 0); }
     await prisma.invoice.update({ where: { invoiceId: id }, data: upd });
+    await addIfAssigned(id, req.user?.userId);
     return res.json({ success: true, data: { status, paidAmount: paid, tdsAmount: tds } });
   } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
 };
@@ -270,6 +346,7 @@ exports.sendInvoice = async (req, res) => {
   try {
     const result = await prisma.invoice.updateMany({ where: { invoiceId: req.params.id, companyId: req.params.companyId, ...ownerScope(req) }, data: { status: 'SENT', sentAt: new Date() } });
     if (!result.count) return res.status(404).json({ success: false, error: { message: 'Invoice not found or not permitted.' } });
+    await addIfAssigned(req.params.id, req.user?.userId);
     return res.json({ success: true, message: `Sent via ${req.body.channel || 'email'}.` });
   } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
 };

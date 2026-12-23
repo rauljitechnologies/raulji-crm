@@ -197,8 +197,9 @@ async function runBackup(trigger = 'SCHEDULED') {
 
     log(`=== Backup ${status} ✅  ${driveFolder ? `→ ${driveFolder}` : '(local only)'} ===`);
 
-    // Purge backups older than RETENTION_DAYS
-    await purgeOldBackups();
+    // Purge backups older than RETENTION_DAYS. Off unless asked for: it never ran
+    // before, so switching it on deletes every old local backup at once.
+    if (process.env.BACKUP_PURGE === 'on') await purgeOldBackups();
 
     return { id: logEntry.id, stamp, label, status, dbFile, codeFile, driveFolder, dbSize, codeSize };
 

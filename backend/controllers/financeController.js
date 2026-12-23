@@ -1,5 +1,6 @@
 // backend/controllers/financeController.js
 const prisma = require('../lib/prisma');
+const { paymentsOf } = require('../lib/invoicePayments');
 
 const VALID_TYPES = ['OWNER_FUNDS', 'EQUITY', 'LOAN', 'OTHER'];
 
@@ -82,7 +83,7 @@ exports.getOverview = async (req, res) => {
       // to updatedAt/invoiceDate. Only invoices with a paidAmount matter.
       prisma.invoice.findMany({
         where: { companyId, status: { in: ['PAID', 'PARTIAL'] }, paidAmount: { not: null } },
-        select: { paidAmount: true, paidAt: true, updatedAt: true, invoiceDate: true, subtotal: true, totalGst: true, grandTotal: true, tdsAmount: true },
+        select: { payments: true, paidAmount: true, paidAt: true, updatedAt: true, invoiceDate: true, subtotal: true, totalGst: true, grandTotal: true, tdsAmount: true },
       }),
       prisma.expense.findMany({
         where: { companyId, status: { not: 'CANCELLED' }, date: { gte: from, lte: to } },
@@ -101,16 +102,18 @@ exports.getOverview = async (req, res) => {
     // Tax breakdown on the invoices whose payments landed this year
     const tax = { grossInvoiced: 0, taxableValue: 0, gstCollected: 0, tdsDeducted: 0, netReceived: 0, gstInput: 0, netGstPayable: 0 };
     paidInvoices.forEach(inv => {
+      // Each part payment counts in the month it was received
+      paymentsOf(inv).filter(p => inYear(p.date)).forEach(p => {
+        earnings += p.amount;
+        months[new Date(p.date).getMonth()].earnings += p.amount;
+        tax.netReceived += p.amount;
+        tax.tdsDeducted += p.tds;
+      });
       const when = inv.paidAt || inv.updatedAt || inv.invoiceDate;
       if (!inYear(when)) return;
-      const amt = inv.paidAmount || 0;
-      earnings += amt;
-      months[new Date(when).getMonth()].earnings += amt;
       tax.grossInvoiced += inv.grandTotal || 0;
       tax.taxableValue  += inv.subtotal   || 0;
       tax.gstCollected  += inv.totalGst   || 0;
-      tax.tdsDeducted   += inv.tdsAmount  || 0;
-      tax.netReceived   += amt;
     });
 
     let expenseTotal = 0;
