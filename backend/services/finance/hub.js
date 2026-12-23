@@ -20,10 +20,12 @@ const range = (q = {}) => {
 const ids = (cos) => cos.map((c) => c.companyId);
 const inRange = (d, r) => { const x = iso(d); return x >= r.from && x <= r.to; };
 
-// Companies this login may see, narrowed to one when asked
-async function companiesFor(user, companyId) {
+// The hub's companies this login may see, narrowed to one when asked. `others` gives
+// the companies that could still be added.
+async function companiesFor(user, companyId, { others = false } = {}) {
+  const inHub = { finSettings: { is: { OR: [{ inHub: true }, { startDate: { not: null } }] } } };
   const list = await prisma.company.findMany({
-    where: { deletedAt: null, status: 'ACTIVE', ...(user.role === 'SUPER_ADMIN' ? {} : { OR: [{ companyId: user.companyId || '' }, { members: { some: { userId: user.userId } } }] }) },
+    where: { deletedAt: null, status: 'ACTIVE', ...(others ? { NOT: inHub } : inHub), ...(user.role === 'SUPER_ADMIN' ? {} : { OR: [{ companyId: user.companyId || '' }, { members: { some: { userId: user.userId } } }] }) },
     select: { companyId: true, name: true, gst: true, finSettings: { select: { startDate: true, minReserve: true, reservePolicy: true, basis: true } } }, orderBy: { name: 'asc' },
   });
   const cos = list.map(({ finSettings: s, ...c }) => ({ ...c, startDate: iso(s?.startDate), basis: s?.basis || 'CASH' }));
@@ -242,4 +244,4 @@ async function reconciliation(companyId, bankAccountId) {
   return { account: { bankAccountId, name: acc.name }, book, statement: last ? last.balance : null, statementDate: last?.date || null, difference: last ? (paise(book) - paise(last.balance)) / 100 : null, ledger, txns };
 }
 
-module.exports = { iso, today, num, sum, range, ids, inRange, companiesFor, positions, addUp, byMonth, invoices, expenses, entries, members, currentRule, withdrawals, waitingToPost, overview, tax, profit, bank, reconciliation, GST_NAME };
+module.exports = { gstTypeOf, iso, today, num, sum, range, ids, inRange, companiesFor, positions, addUp, byMonth, invoices, expenses, entries, members, currentRule, withdrawals, waitingToPost, overview, tax, profit, bank, reconciliation, GST_NAME };

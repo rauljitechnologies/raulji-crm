@@ -21,7 +21,9 @@ else
   # Drop the finance tables again so the real migration file is what gets tested
   SQL -c "SET client_min_messages=error; DO \$\$ DECLARE t text; BEGIN FOR t IN SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename LIKE 'fin\_%' LOOP EXECUTE format('DROP TABLE %I CASCADE', t); END LOOP; END \$\$"
 fi
-SQL -f prisma/migrations/add_finance_hub.sql
+# A dump of the live structure already has the first migration
+[ -n "${BASE_SQL:-}" ] && grep -q 'fin_settings' "$BASE_SQL" || SQL -f prisma/migrations/add_finance_hub.sql
+SQL -f prisma/migrations/add_finance_hub_companies.sql
 # Each test file gets its own copy of the database, so they can run side by side
 FILES=(tests/finance/*.test.js); PIDS=(); STATUS=0
 for i in "${!FILES[@]}"; do psql "${DATABASE_URL%/*}/template1" -q -c "CREATE DATABASE t$i TEMPLATE postgres"; done

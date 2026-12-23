@@ -195,12 +195,10 @@ for (const k of ['setup', 'overview', 'invoices', 'expenses', 'entries', 'tax', 
 router.get( '/finance-hub/audit',         ...hubAll, hub.auditLog);
 router.get( '/finance-hub/reports',       ...hubAll, hub.reportList);
 router.get( '/finance-hub/reports/:key',  ...hubAll, hub.report);
-router.post('/finance-hub/calc',          ...hubAll, hub.calc);
 router.post('/finance-hub/members',       ...hubAll, hub.saveMember);
 router.put( '/finance-hub/members/:id',   ...hubAll, hub.saveMember);
 
 const FH = '/companies/:companyId/finance-hub';
-router.post(`${FH}/invoices`,                    ...authAdmin, hub.createInvoice);
 router.post(`${FH}/invoices/:id/issue`,          ...authAdmin, hub.issueInvoice);
 router.post(`${FH}/invoices/:id/import`,         ...authAdmin, hub.importInvoice);
 router.post(`${FH}/invoices/:id/cancel`,         ...authAdmin, hub.cancelInvoice);

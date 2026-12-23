@@ -28,7 +28,7 @@ function Chart({ months, accrual }: { months: any[]; accrual: boolean }) {
 export default function Overview() {
   const h = useHub(), load = useLoad('overview', h.filter), [basis, setBasis] = useState<string>(h.company(h.companyId)?.basis || 'CASH');
   const d = load.data, n = d?.total?.now, p = d?.total?.period, accrual = basis === 'ACCRUAL';
-  const actions = <><Link className="fh-btn" href={`${ROOT}/expenses`}>Add expense</Link><Link className="fh-btn pri" href={`${ROOT}/invoices/new`}>Create invoice</Link></>;
+  const actions = <><Link className="fh-btn" href={`${ROOT}/expenses`}>Add expense</Link><Link className="fh-btn pri" href={`${ROOT}/invoices/new`}>Add invoice</Link></>;
   if (!h.active.length) return <Page title="Finance overview" filter={false}><Card title="Set up the accounts first"><p style={{ maxWidth: 560, lineHeight: 1.6 }}>Choose the date the accounts start from and enter each bank balance on that date. Everything on this page is worked out from there.</p><p style={{ marginTop: 16 }}><Link className="fh-btn pri" href={`${ROOT}/settings`}>Open finance settings</Link></p></Card></Page>;
   // One company's spare money cannot cover another company's shortage, so each is counted on its own
   const cos = d?.companies.filter((c: any) => c.startDate) || [], safe = cos.reduce((a: number, c: any) => a + Math.max(0, Math.round(c.now.free * 100)), 0) / 100, low = cos.filter((c: any) => c.now.free < 0);

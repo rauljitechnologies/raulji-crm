@@ -1,6 +1,6 @@
 // backend/controllers/financeHubController.js — API for the Finance Hub dashboard
 const prisma = require('../lib/prisma');
-const { FinanceError, paise, rupees, show, invoiceTotals } = require('../services/finance/money');
+const { FinanceError, paise, rupees, show } = require('../services/finance/money');
 const { day, withCompany, audit } = require('../services/finance/ledger');
 const P = require('../services/finance/posting');
 const R = require('../services/finance/records');
@@ -50,14 +50,14 @@ const DEFAULT_SECTIONS = [{ name: '194J', rate: 10 }, { name: '194C', rate: 2 },
 
 // Everything the forms need to offer choices
 exports.setup = handle(async (req) => {
-  const cos = await H.companiesFor(req.user), ids = H.ids(cos);
+  const [cos, others] = await Promise.all([H.companiesFor(req.user), H.companiesFor(req.user, null, { others: true })]), ids = H.ids(cos);
   const [settings, categories, fields, accounts, members] = await Promise.all([
     prisma.finSettings.findMany({ where: { companyId: { in: ids } } }), prisma.finCategory.findMany({ where: { companyId: { in: ids } }, orderBy: { name: 'asc' } }),
     prisma.finCustomField.findMany({ where: { companyId: { in: ids } }, orderBy: { label: 'asc' } }),
     prisma.finBankAccount.findMany({ where: { companyId: { in: ids } }, orderBy: { createdAt: 'asc' } }), prisma.finMember.findMany({ orderBy: { createdAt: 'asc' }, include: { user: { select: { userId: true, name: true } } } }),
   ]);
   return {
-    role: req.user.role, today: H.today(),
+    role: req.user.role, today: H.today(), otherCompanies: others.map((c) => ({ companyId: c.companyId, name: c.name })),
     companies: cos.map((c) => {
       const s = settings.find((x) => x.companyId === c.companyId), own = categories.filter((x) => x.companyId === c.companyId);
       const names = (kind) => { const mine = own.filter((x) => x.kind === kind), off = new Set(mine.filter((x) => !x.isActive).map((x) => x.name)); return [...new Set([...DEFAULT_CATEGORIES[kind], ...mine.map((x) => x.name)])].map((name) => ({ name, isActive: !off.has(name) })); };
@@ -82,8 +82,6 @@ exports.me = handle(async (req) => {
 });
 
 // ── Invoices and payments ────────────────────────────────────
-exports.calc = handle((req) => { const t = invoiceTotals(req.body); return Object.fromEntries(Object.entries(t).map(([k, v]) => [k, v / 100])); });
-exports.createInvoice = handle(async (req, c, u) => ({ invoiceId: (await R.createInvoice(c, req.body, u)).invoiceId }));
 exports.issueInvoice = handle(async (req, c, u) => { await R.issueInvoice(c, req.params.id, u); });
 exports.importInvoice = handle(async (req, c, u) => { await R.importInvoice(c, req.params.id, req.body, u); });
 exports.cancelInvoice = handle(async (req, c, u) => {
@@ -169,7 +167,11 @@ exports.saveSettings = handle((req, c, u) => withCompany(c, async (tx) => {
   if (b.startDate !== undefined) {
     const startDate = day(b.startDate, 'Start date');
     if (old?.startDate && old.startDate.getTime() !== startDate.getTime() && await tx.finJournal.count({ where: { companyId: c } })) throw new FinanceError('The start date cannot change after the accounts have entries.');
-    data.startDate = startDate;
+    data.startDate = startDate; data.inHub = true;
+  }
+  if (b.inHub !== undefined) {
+    if (!b.inHub && (old?.startDate || data.startDate)) throw new FinanceError('This company has started its accounts, so it stays in the Finance Hub.');
+    data.inHub = !!b.inHub;
   }
   if (b.minReserve !== undefined) { const p = paise(b.minReserve, 'Minimum reserve'); if (p < 0) throw new FinanceError('Minimum reserve cannot be negative.'); data.minReserve = rupees(p); }
   if (b.reservePolicy !== undefined) { if (!['WARN', 'APPROVAL', 'BLOCK'].includes(b.reservePolicy)) throw new FinanceError('Choose a reserve rule.'); data.reservePolicy = b.reservePolicy; }

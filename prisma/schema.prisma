@@ -885,6 +885,7 @@ model Payslip {
 
 model FinSettings {
   companyId      String   @id @map("company_id")
+  inHub          Boolean  @default(false) @map("in_hub") // shown in the Finance Hub
   startDate      DateTime? @map("start_date") @db.Date // accounts are kept in the hub from this day; null = not set up yet
   basis          String   @default("CASH") // CASH / ACCRUAL (reporting default)
   minReserve     Decimal  @default(40000) @map("min_reserve") @db.Decimal(14, 2)

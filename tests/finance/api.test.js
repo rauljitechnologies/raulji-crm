@@ -19,6 +19,13 @@ const no = async (status, pattern, ...a) => { const r = await call(...a); assert
 const co = (c) => `/companies/${c}/finance-hub`;
 const see = async (path, user = boss) => ok(user, 'GET', `/finance-hub/${path}${path.includes('?') ? '&' : '?'}${Q}`);
 
+// The CRM's own Invoices screen makes the invoice; the hub only picks it
+const crmInvoice = async (user, c, { clientName, amount, gstPercent = 18, invoiceDate, dueDate }) => {
+  const i = await ok(user, 'POST', `/companies/${c}/invoices`, { clientName, invoiceDate, dueDate, items: [{ description: 'Work', quantity: 1, unitPrice: amount, gstPercent }] });
+  await prisma.invoice.update({ where: { invoiceId: i.invoiceId }, data: { status: 'SENT' } });
+  return i.invoiceId;
+};
+
 before(async () => {
   const app = express(); app.use(express.json({ limit: '10mb' })); app.use(require('../../backend/routes'));
   await new Promise((r) => { server = app.listen(0, '127.0.0.1', r); });
@@ -35,7 +42,6 @@ test('access: login, role and company are all checked', async () => {
   await no(403, /permission/i, sagar, 'GET', '/finance-hub/overview');
   await no(403, /company/i, outsider, 'GET', `/finance-hub/overview?companyId=${A}`);
   await no(403, /company/i, outsider, 'POST', `${co(A)}/expenses`, {});
-  assert.deepEqual((await see('overview', outsider)).companies.map((c) => c.companyId), [B]);
   await no(403, /Super Admin/, admin, 'PUT', `${co(A)}/settings`, { minReserve: 0 });
   await no(403, /Super Admin/, admin, 'POST', `${co(A)}/shares`, { effectiveFrom: '2026-04-01', shares: [] });
   assert.equal(await ok(admin, 'GET', '/finance-hub/me'), null);
@@ -47,6 +53,19 @@ test('before set-up the old screens behave exactly as they did', async () => {
   const r = await ok(admin, 'PUT', `/companies/${A}/invoices/${inv.invoiceId}/mark-paid`, { paidAmount: 1180, paymentDate: '2026-02-12' });
   assert.equal(r.status, 'PAID');
   assert.equal(await prisma.finJournal.count({ where: { companyId: A } }), 0);
+});
+
+test('only companies added to the hub are shown', async () => {
+  let s = await see('setup', outsider);
+  assert.deepEqual(s.companies, []); assert.deepEqual(s.otherCompanies.map((c) => c.companyId), [B]);
+  await no(403, /not found/, outsider, 'GET', `/finance-hub/overview?companyId=${B}`);
+  await no(403, /company/i, outsider, 'PUT', `${co(A)}/settings`, { inHub: true });
+  await ok(outsider, 'PUT', `${co(B)}/settings`, { inHub: true });
+  s = await see('setup', outsider);
+  assert.deepEqual(s.companies.map((c) => c.companyId), [B]); assert.deepEqual(s.otherCompanies, []);
+  assert.deepEqual((await see('overview', outsider)).companies.map((c) => c.companyId), [B]);
+  await ok(outsider, 'PUT', `${co(B)}/settings`, { inHub: false });
+  assert.deepEqual((await see('setup', outsider)).companies, []);
 });
 
 test('set-up: start date, bank, members, split', async () => {
@@ -63,12 +82,16 @@ test('set-up: start date, bank, members, split', async () => {
 });
 
 let inv;
-test('invoice from the hub: totals from the server, part payments, proof, limits', async () => {
-  assert.deepEqual(await ok(admin, 'POST', '/finance-hub/calc', { amount: 118000, inclusive: true, gstPercent: 18, tdsPercent: 10 }), { taxable: 100000, gst: 18000, cgst: 9000, sgst: 9000, igst: 0, total: 118000, tds: 10000, expected: 108000 });
-  const body = { clientName: 'Acme', project: 'Site', description: 'Work', amount: 100000, gstPercent: 18, gstType: 'CGST_SGST', tdsPercent: 10, invoiceDate: '2026-05-01', dueDate: '2026-05-31', total: 1 };
-  await no(400, /reason/, admin, 'POST', `${co(A)}/invoices`, { ...body, gstOverride: 17000 });
-  inv = (await ok(admin, 'POST', `${co(A)}/invoices`, { ...body, customValues: { 'PO number': '77', bad: { a: 1 } } })).invoiceId;
-  assert.deepEqual((await prisma.finInvoiceDetail.findUnique({ where: { invoiceId: inv } })).customValues, { 'PO number': '77' });
+test('a CRM invoice picked in the hub: part payments, proof, limits', async () => {
+  await no(400, /stays in the Finance Hub/, boss, 'PUT', `${co(A)}/settings`, { inHub: false });
+  assert.equal((await call(admin, 'POST', `${co(A)}/invoices`, { clientName: 'x', amount: 1 })).status, 404);
+  inv = await crmInvoice(admin, A, { clientName: 'Acme', amount: 100000, invoiceDate: '2026-05-01', dueDate: '2026-05-31' });
+  const count = await prisma.invoice.count(), pick = [admin, 'POST', `${co(A)}/invoices/${inv}/import`, { project: 'Site', customValues: { 'PO number': '77', bad: { a: 1 } } }];
+  await ok(...pick);
+  await no(409, /already posted/, ...pick);
+  assert.equal(await prisma.invoice.count(), count);
+  const extra = await prisma.finInvoiceDetail.findUnique({ where: { invoiceId: inv } });
+  assert.deepEqual(extra.customValues, { 'PO number': '77' }); assert.equal(extra.project, 'Site');
   const pay = (b) => [admin, 'POST', `${co(A)}/invoices/${inv}/receipts`, { bankAccountId: bank, date: '2026-05-10', ...b }];
   const { receiptId } = await ok(...pay({ bankAmount: 50000, tdsAmount: 5000, reference: 'UTR1', tdsSection: '194J' }));
   await no(409, /reference/, ...pay({ bankAmount: 10, reference: 'utr1' }));
@@ -189,7 +212,7 @@ test('dashboard adds up across companies', async () => {
 });
 
 test('CSV text cannot start a formula', async () => {
-  await ok(boss, 'POST', `${co(B)}/invoices`, { clientName: '=HYPERLINK("x")', description: 'd', amount: 100, gstType: 'EXEMPT', invoiceDate: '2026-07-01', dueDate: '2026-07-31' });
+  await ok(boss, 'POST', `${co(B)}/invoices/${await crmInvoice(boss, B, { clientName: '=HYPERLINK("x")', amount: 100, gstPercent: 0, invoiceDate: '2026-07-01', dueDate: '2026-07-31' })}/import`, {});
   const csv = (await call(boss, 'GET', `/finance-hub/reports/client-billing?${Q}&format=csv`)).file.toString('utf8');
   assert.ok(csv.includes(`"'=HYPERLINK(""x"")"`));
 });
