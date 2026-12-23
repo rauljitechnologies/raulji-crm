@@ -103,12 +103,12 @@ export function Table({ cols, rows, foot, empty = 'Nothing here yet.', id }: { c
 export const amount = (v: number) => <span className={v < 0 ? 'fh-neg' : ''}>{money(v)}</span>;
 
 // ── Forms ────────────────────────────────────────────────────
-export type Field = { k: string; label: string; type?: 'text' | 'number' | 'date' | 'select' | 'file' | 'area'; options?: any[]; hint?: string; wide?: boolean; optional?: boolean; placeholder?: string; list?: string[]; hide?: boolean };
+export type Field = { k: string; label: string; type?: 'text' | 'number' | 'date' | 'select' | 'file' | 'area' | 'tel' | 'email'; options?: any[]; hint?: string; wide?: boolean; optional?: boolean; placeholder?: string; list?: string[]; hide?: boolean };
 export function Fields({ fields, v, set }: { fields: Field[]; v: any; set: (patch: any) => void }) {
   return <div className="fh-fields">{fields.filter((f) => !f.hide).map((f) => {
     const p: any = { value: v[f.k] ?? '', required: !f.optional, placeholder: f.placeholder, onChange: (e: any) => set({ [f.k]: e.target.value }) };
     return <label key={f.k} className={`fh-field ${f.wide || f.type === 'area' ? 'wide' : ''}`}><span>{f.label}</span>
-      {f.type === 'select' ? <select {...p}>{f.options!.map((o) => (Array.isArray(o) ? <option key={o[0]} value={o[0]}>{o[1]}</option> : <option key={o} value={o}>{label(o)}</option>))}</select>
+      {f.type === 'select' ? <select {...p}>{f.options!.map((o) => (Array.isArray(o?.group) ? !!o.group.length && <optgroup key={o.label} label={o.label}>{o.group.map(([k, t]: string[]) => <option key={k} value={k}>{t}</option>)}</optgroup> : Array.isArray(o) ? <option key={o[0]} value={o[0]}>{o[1]}</option> : <option key={o} value={o}>{label(o)}</option>))}</select>
         : f.type === 'area' ? <textarea rows={2} {...p} /> : f.type === 'file' ? <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={(e) => set({ [f.k]: e.target.files?.[0] || null })} />
           : <input {...p} type={f.type || 'text'} {...(f.type === 'number' ? { min: 0, step: 'any', inputMode: 'decimal' } : {})} list={f.list ? `dl-${f.k}` : undefined} />}
       {f.list && <datalist id={`dl-${f.k}`}>{f.list.map((x) => <option key={x} value={x} />)}</datalist>}{f.hint && <small>{f.hint}</small>}</label>;
@@ -128,8 +128,25 @@ export function useDialog(after: () => void) {
     {d.text?.(v)}{error && <Note tone="bad">{error}</Note>}
     <div className="fh-acts" style={{ justifyContent: 'flex-end' }}><Btn onClick={() => setD(null)} disabled={busy}>Close</Btn><Btn type="submit" pri busy={busy}>{d.button || 'Save'}</Btn></div>
   </form>}</Modal>;
-  const undo = (title: string, run: (reason: string) => Promise<any>, text?: string) => open({ title, button: 'Confirm', done: 'Done. The change is in the audit log.', fields: [{ k: 'reason', label: 'Reason', type: 'area' }], text: text ? () => <Note tone="warn">{text}</Note> : undefined, run: (x) => run(x.reason) });
+  const undo = (title: string, run: (reason: string) => Promise<any>, text?: string) => open({ title, button: 'Confirm', done: 'Done.', fields: [{ k: 'reason', label: 'Reason', type: 'area' }], text: text ? () => <Note tone="warn">{text}</Note> : undefined, run: (x) => run(x.reason) });
   return { open, undo, node };
+}
+// Adds a person to a company's profit split; the share is taken from the company's own
+export function useAddMember(after: () => void) {
+  const h = useHub(), dlg = useDialog(after);
+  const co = (v: any) => h.company(v.companyId), own = (c: any) => (c?.shares.length ? c.shares.find((s: any) => !s.memberId)?.percent || 0 : 100), left = (v: any) => Math.round((own(co(v)) - (Number(v.percent) || 0)) * 1000) / 1000;
+  const others = (v: any) => h.setup.members.filter((m: any) => m.isActive && !co(v)?.shares.some((s: any) => s.memberId === m.memberId));
+  const add = (companyId?: string) => dlg.open({
+    title: 'Add member', button: 'Add member', done: 'Member added.', start: { companyId: companyId || h.active[0]?.companyId, memberId: '', ...Object.fromEntries(h.active.map((c: any) => [`from:${c.companyId}`, c.shareFrom])) },
+    fields: (v) => { const known = others(v).some((m: any) => m.memberId === v.memberId); return [
+      { k: 'companyId', label: 'Company', type: 'select', options: h.active.map((c: any) => [c.companyId, short(c.name)]) },
+      { k: 'memberId', label: 'Person', type: 'select', optional: true, hide: !others(v).length, options: [['', 'New person'], ...others(v).map((m: any) => [m.memberId, m.name] as [string, string])] },
+      { k: 'name', label: 'Name', hide: known }, { k: 'phone', label: 'Mobile number', type: 'tel', optional: true, hide: known }, { k: 'email', label: 'Email', type: 'email', optional: true, hide: known },
+      { k: 'percent', label: 'Sharing %', type: 'number', hint: `Up to ${own(co(v))}%, taken from the company's share` }, { k: `from:${v.companyId}`, label: 'Share counts from', type: 'date' }]; },
+    text: (v) => (left(v) < 0 ? <Note tone="bad">Only {own(co(v))}% is left with the company. Lower another share first.</Note> : <Rows rows={[['Company', `${left(v)}%`], ...(co(v)?.shares || []).filter((s: any) => s.memberId).map((s: any) => [h.setup.members.find((m: any) => m.memberId === s.memberId)?.name, `${s.percent}%`]), [others(v).find((m: any) => m.memberId === v.memberId)?.name || v.name || 'This member', `${Number(v.percent) || 0}%`, true]]} />),
+    run: (v) => hubApi.co(v.companyId, 'members', { memberId: others(v).some((m: any) => m.memberId === v.memberId) ? v.memberId : null, name: v.name, phone: v.phone, email: v.email, percent: v.percent, effectiveFrom: v[`from:${v.companyId}`] }),
+  });
+  return { add, node: dlg.node };
 }
 export const customFields = (co: any, on: string): Field[] => (co?.customFields || []).filter((f: any) => f.appliesTo === on && f.isActive).map((f: any) => ({ k: `cf:${f.label}`, label: f.label, type: f.type.toLowerCase(), options: [['', 'Choose'], ...(f.options || []).map((o: string) => [o, o])], optional: true }));
 export const customValues = (v: any) => Object.fromEntries(Object.entries(v).filter(([k, x]) => k.startsWith('cf:') && x).map(([k, x]) => [k.slice(3), x]));

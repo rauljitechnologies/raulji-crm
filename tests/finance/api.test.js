@@ -225,6 +225,30 @@ test('no bank account is ever asked for', async () => {
   await prisma.company.update({ where: { companyId: c }, data: { status: 'INACTIVE' } });
 });
 
+test('add member: contact, share out of the company part, same-day changes', async () => {
+  const add = (b, c = B, who = boss) => [who, 'POST', `${co(c)}/members`, { effectiveFrom: '2026-04-01', ...b }], shares = async () => Object.fromEntries((await see('profit?companyId=' + B)).rules[0].lines.map((l) => [l.name, l.percent]));
+  await no(403, /Super Admin/, ...add({ name: 'X', percent: 10 }, A, admin));
+  await no(400, /mobile/, ...add({ name: 'Asha', phone: '123', percent: 30 }));
+  await no(400, /email/, ...add({ name: 'Asha', email: 'asha', percent: 30 }));
+  await no(400, /between 0 and 100/, ...add({ name: 'Asha', percent: '' }));
+  const { memberId } = await ok(...add({ name: 'Asha', phone: '98765 43210', email: 'Asha@Example.com', percent: 30 }));
+  await no(409, /already a member/, ...add({ name: 'asha', percent: 5 }));
+  await no(409, /already has a share/, ...add({ memberId, percent: 5 }));
+  await no(400, /Only 70% is left/, ...add({ name: 'Too much', percent: 71 }));
+  assert.equal(await prisma.finMember.count({ where: { name: 'Too much' } }), 0);
+  await no(400, /present split starts on 2026-04-01/, ...add({ name: 'Early', percent: 5, effectiveFrom: '2026-03-01' }));
+  await ok(...add({ memberId: sm, percent: 33.333 }));
+  assert.deepEqual(await shares(), { Company: 36.667, 'Api Sagar': 33.333, Asha: 30 });
+  await ok(boss, 'POST', `${co(B)}/shares`, { effectiveFrom: '2026-04-01', shares: [{ memberId: null, percent: 50 }, { memberId, percent: 50 }] });
+  assert.deepEqual(await shares(), { Company: 50, Asha: 50 });
+  assert.deepEqual((await ok(boss, 'GET', `${co(B)}/distributions/preview?upTo=2026-07-31`)).lines.map((l) => [l.name, l.amount]), [['Company', 350], ['Asha', 350]]);
+  const find = async (who) => (await see('setup', who)).members.find((m) => m.memberId === memberId);
+  assert.deepEqual([(await find(boss)).phone, (await find(boss)).email], ['9876543210', 'asha@example.com']);
+  assert.equal((await find(admin)).phone, undefined);
+  await ok(boss, 'PUT', `/finance-hub/members/${memberId}`, { name: 'Asha P', phone: '', email: 'a@b.co' });
+  assert.deepEqual([(await find(boss)).name, (await find(boss)).phone, (await find(boss)).email], ['Asha P', null, 'a@b.co']);
+});
+
 test('CSV text cannot start a formula', async () => {
   await ok(boss, 'POST', `${co(B)}/invoices/${await crmInvoice(boss, B, { clientName: '=HYPERLINK("x")', amount: 100, gstPercent: 0, invoiceDate: '2026-07-01', dueDate: '2026-07-31' })}/import`, {});
   const csv = (await call(boss, 'GET', `/finance-hub/reports/client-billing?${Q}&format=csv`)).file.toString('utf8');

@@ -27,22 +27,57 @@ async function position(tx, companyId, range = {}) {
   return out;
 }
 
+// A split saved again for the same date replaces the earlier one
+const NEWEST_SPLIT = [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }];
+
 // ── Share rules ──────────────────────────────────────────────
 // shares: [{ memberId: null | id, percent }], null being the company itself
 async function setShares(companyId, { effectiveFrom, shares }, userId) {
-  const from = day(effectiveFrom, 'Effective date');
+  return withCompany(companyId, (tx) => saveSplit(tx, companyId, day(effectiveFrom, 'Effective date'), shares, userId));
+}
+async function saveSplit(tx, companyId, from, shares, userId) {
   if (!Array.isArray(shares) || !shares.length) throw new FinanceError('Add at least one share.');
   split(0, shares.map((s) => s.percent));
   if (new Set(shares.map((s) => s.memberId || 'company')).size !== shares.length) throw new FinanceError('Each member can appear only once.');
+  const ids = shares.map((s) => s.memberId).filter(Boolean);
+  if (await tx.finMember.count({ where: { memberId: { in: ids }, isActive: true } }) !== ids.length) throw new FinanceError('A member is missing or inactive.');
+  const last = await lastDistribution(tx, companyId);
+  if (last && from <= last.upTo) throw new FinanceError('Profit up to this date is already distributed. Choose a later date.');
+  const rule = await tx.finShareRule.create({ data: { companyId, effectiveFrom: from, createdByUserId: userId || null, lines: { create: shares.map((s) => ({ memberId: s.memberId || null, percent: s.percent })) } } });
+  await audit(tx, { companyId, userId, action: 'CREATE', entity: 'SHARE_RULE', entityId: rule.ruleId, after: { effectiveFrom: from.toISOString().slice(0, 10), shares } });
+  return rule;
+}
+
+const contact = (b) => {
+  const phone = String(b.phone ?? '').replace(/[\s()-]/g, '') || null, email = String(b.email ?? '').trim().toLowerCase() || null;
+  if (phone && !/^\+?\d{10,15}$/.test(phone)) throw new FinanceError('Enter a valid mobile number, at least 10 digits.');
+  if (email && (email.length > 200 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) throw new FinanceError('Enter a valid email address.');
+  return { phone, email };
+};
+
+// Adds a person, new or already a member, to a company's split. Their share comes out
+// of the company's own, so the split still adds up to 100%.
+async function addMember(companyId, b, userId) {
+  const percent = Math.round(Number(b.percent) * 1000) / 1000, details = contact(b), name = String(b.name ?? '').trim().slice(0, 80);
+  if (b.percent === '' || b.percent == null || !(percent >= 0 && percent <= 100)) throw new FinanceError('Sharing % must be between 0 and 100.');
+  if (!b.memberId) need(name, 'Name is required.');
   return withCompany(companyId, async (tx) => {
-    const ids = shares.map((s) => s.memberId).filter(Boolean);
-    if (await tx.finMember.count({ where: { memberId: { in: ids }, isActive: true } }) !== ids.length) throw new FinanceError('A member is missing or inactive.');
-    const last = await lastDistribution(tx, companyId);
-    if (last && from <= last.upTo) throw new FinanceError('Profit up to this date is already distributed. Choose a later date.');
-    if (await tx.finShareRule.findUnique({ where: { companyId_effectiveFrom: { companyId, effectiveFrom: from } } })) throw new FinanceError('A split already starts on this date. Choose another date.', 'DUPLICATE');
-    const rule = await tx.finShareRule.create({ data: { companyId, effectiveFrom: from, createdByUserId: userId || null, lines: { create: shares.map((s) => ({ memberId: s.memberId || null, percent: s.percent })) } } });
-    await audit(tx, { companyId, userId, action: 'CREATE', entity: 'SHARE_RULE', entityId: rule.ruleId, after: { effectiveFrom: from.toISOString().slice(0, 10), shares } });
-    return rule;
+    let memberId = b.memberId;
+    if (!memberId) {
+      if (await tx.finMember.findFirst({ where: { name: { equals: name, mode: 'insensitive' } } })) throw new FinanceError(`${name} is already a member. Choose the name under Person.`, 'DUPLICATE');
+      memberId = (await tx.finMember.create({ data: { name, ...details } })).memberId;
+      await audit(tx, { companyId, userId, action: 'CREATE', entity: 'MEMBER', entityId: memberId, after: { name } });
+    }
+    if (!percent) return { memberId };
+    const rule = await tx.finShareRule.findFirst({ where: { companyId }, orderBy: NEWEST_SPLIT, include: { lines: true } });
+    const lines = (rule?.lines || [{ memberId: null, percent: 100 }]).map((l) => ({ memberId: l.memberId, percent: Number(l.percent) }));
+    if (lines.some((l) => l.memberId === memberId)) throw new FinanceError('This member already has a share in this company. Change it in the profit split.', 'DUPLICATE');
+    const own = lines.find((l) => !l.memberId)?.percent || 0;
+    if (percent > own) throw new FinanceError(`Only ${own}% is left with the company. Lower another share first.`);
+    const from = day(b.effectiveFrom, 'Start date of the share');
+    if (rule && from < rule.effectiveFrom) throw new FinanceError(`The present split starts on ${rule.effectiveFrom.toISOString().slice(0, 10)}. Choose that date or a later one.`);
+    await saveSplit(tx, companyId, from, [{ memberId: null, percent: Math.round((own - percent) * 1000) / 1000 }, ...lines.filter((l) => l.memberId), { memberId, percent }], userId);
+    return { memberId };
   });
 }
 
@@ -58,13 +93,13 @@ async function previewDistribution(tx, companyId, upTo) {
   const { cashProfit } = await position(tx, companyId, { to });
   const { distributed } = await position(tx, companyId);
   const available = cashProfit - distributed;
-  const rules = await tx.finShareRule.findMany({ where: { companyId, effectiveFrom: { lte: to } }, orderBy: { effectiveFrom: 'desc' }, include: { lines: { include: { member: true } } } });
+  const rules = await tx.finShareRule.findMany({ where: { companyId, effectiveFrom: { lte: to } }, orderBy: NEWEST_SPLIT, include: { lines: { include: { member: true } } } });
   const rule = need(rules[0], 'Set the profit split first.');
   const first = last ? null : await tx.finJournal.findFirst({ where: { companyId, lines: { some: { account: { in: ['INCOME', 'EXPENSE'] } } } }, orderBy: { date: 'asc' } });
   const start = last ? new Date(last.upTo.getTime() + 86400000) : first ? first.date : to;
   if (rule.effectiveFrom > start) {
     const until = new Date(rule.effectiveFrom.getTime() - 86400000).toISOString().slice(0, 10);
-    throw new FinanceError(rules.length > 1 ? `The split changes inside this period. Distribute up to ${until} first.` : 'The profit split must start on or before the first income or expense.', 'SPLIT_CHANGED');
+    throw new FinanceError(rules.some((x) => x.effectiveFrom < rule.effectiveFrom) ? `The split changes inside this period. Distribute up to ${until} first.` : 'The profit split must start on or before the first income or expense.', 'SPLIT_CHANGED');
   }
   const lines = [...rule.lines].sort((a, b) => (a.memberId ? 1 : 0) - (b.memberId ? 1 : 0) || a.member?.name.localeCompare(b.member?.name));
   const parts = (amount) => { const s = split(amount, lines.map((l) => l.percent)); return lines.map((l, i) => ({ memberId: l.memberId, name: l.member?.name || 'Company', percent: Number(l.percent), amount: s[i] })); };
@@ -178,4 +213,4 @@ async function reverseWithdrawal(companyId, withdrawalId, { date, reason }, user
   });
 }
 
-module.exports = { position, setShares, previewDistribution, distribute, reverseDistribution, requestWithdrawal, approveWithdrawal, rejectWithdrawal, payWithdrawal, reverseWithdrawal };
+module.exports = { NEWEST_SPLIT, position, setShares, addMember, contact, previewDistribution, distribute, reverseDistribution, requestWithdrawal, approveWithdrawal, rejectWithdrawal, payWithdrawal, reverseWithdrawal };

@@ -1,12 +1,12 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { hubApi } from '@/lib/api';
-import { Btn, Card, Field, Fields, Files, NeedSetup, Note, Page, Rows, Table, Tag, amount, date, money, moneyIn, short, total, useDialog, useFormCompany, useHub, useLoad } from '@/components/finance-hub/kit';
+import { Btn, Card, Field, Fields, Files, NeedSetup, Note, Page, Rows, Table, Tag, amount, date, money, moneyIn, short, total, useAddMember, useDialog, useFormCompany, useHub, useLoad } from '@/components/finance-hub/kit';
 
 const COLORS = ['var(--chart-4)', 'var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-5)'];
 
 function Split({ d, co, after }: { d: any; co: any; after: () => void }) {
-  const h = useHub(), rule = d.rules.find((r: any) => r.companyId === co.companyId), dlg = useDialog(() => { h.reload(); after(); });
+  const h = useHub(), rule = d.rules.find((r: any) => r.companyId === co.companyId), adder = useAddMember(() => { h.reload(); after(); });
   const people = h.setup.members.filter((m: any) => m.isActive), [v, setV] = useState<any>({}), [from, setFrom] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const base = (id: string) => { const l = rule?.lines.find((x: any) => (x.memberId || 'CO') === id); return rule ? l?.percent ?? 0 : id === 'CO' ? 30 : people.length === 2 ? 35 : 0; };
   useEffect(() => { setV({}); setError(''); setFrom(rule ? h.setup.today : co.startDate); }, [co.companyId, rule?.ruleId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -20,8 +20,8 @@ function Split({ d, co, after }: { d: any; co: any; after: () => void }) {
       <div className="fh-bar" aria-hidden>{lines.map((l, i) => l.pct > 0 && <i key={l.id} style={{ flexGrow: l.pct, background: COLORS[i % 5] }} />)}</div>
       <div className="fh-key" style={{ marginTop: 0 }}>{lines.map((l, i) => <div key={l.id}><span><i className="fh-dot" style={{ background: COLORS[i % 5] }} />{l.name}</span><b>{money(Math.round(profit * l.pct) / 100)}</b></div>)}</div>
       {error ? <Note tone="bad">{error}</Note> : sum === 100 ? <Note tone="good">Total is 100%. Distributions already made never change.</Note> : <Note tone="bad">Total is {sum}%. It must be exactly 100%.</Note>}
-      {h.superAdmin ? <div className="fh-acts"><Btn pri busy={busy} disabled={sum !== 100 || !from} onClick={save}>Save new split</Btn><Btn onClick={() => dlg.open({ title: 'Add member', fields: [{ k: 'name', label: 'Name' }], run: (x) => hubApi.send('members', x) })}>Add member</Btn></div> : <p className="fh-sub">Only a Super Admin can change the split.</p>}
-      {dlg.node}
+      {h.superAdmin ? <div className="fh-acts"><Btn pri busy={busy} disabled={sum !== 100 || !from} onClick={save}>Save new split</Btn><Btn onClick={() => adder.add(co.companyId)}>Add member</Btn></div> : <p className="fh-sub">Only a Super Admin can change the split.</p>}
+      {adder.node}
     </div></Card>
   );
 }
@@ -48,7 +48,7 @@ export default function Profit() {
           <Card className="s5" title="How the profit was worked out"><Rows rows={[['Collected income, without GST', n.income], ['Paid expenses', -n.expense], ['Already distributed', -n.distributed]]} /><p className="fh-sub" style={{ marginTop: 14, fontWeight: 600 }}>Distributable profit</p><div className={`fh-big ${n.distributable < 0 ? 'fh-neg' : ''}`}>{money(n.distributable)}</div><p className="fh-sub">{n.distributable < 0 ? 'A loss carries forward to the next distribution' : 'Before income tax'}</p></Card>
           <Split d={d} co={co} after={after} />
         </div>
-        <Card title="Member accounts"><Table id={(m) => m.memberId || 'CO'} rows={[...d.members, { name: 'Company', ...d.company, withdrawn: 0, left: d.company.earned, reimbursed: 0, reimbursementDue: 0 }]} foot={['Total', money(total([...d.members, d.company], 'earned')), money(total([...d.members, d.company], 'waiting')), money(total(d.members, 'withdrawn')), money(total([...d.members, { left: d.company.earned }], 'left')), money(total(d.members, 'reimbursed')), money(total(d.members, 'reimbursementDue')), '']} cols={[['Member', (m) => m.name], ['Earned', (m) => amount(m.earned), true], ['Not distributed yet', (m) => amount(m.waiting), true], ['Withdrawn', (m) => amount(m.withdrawn), true], ['Profit left', (m) => amount(m.left), true], ['Reimbursed', (m) => amount(m.reimbursed), true], ['Reimbursement due', (m) => amount(m.reimbursementDue), true], ['Last withdrawal', (m) => date(m.lastWithdrawal) || 'None']]} /></Card>
+        <Card title="Member accounts"><Table id={(m) => m.memberId || 'CO'} rows={[...d.members, { name: 'Company', ...d.company, withdrawn: 0, left: d.company.earned, reimbursed: 0, reimbursementDue: 0 }]} foot={['Total', money(total([...d.members, d.company], 'earned')), money(total([...d.members, d.company], 'waiting')), money(total(d.members, 'withdrawn')), money(total([...d.members, { left: d.company.earned }], 'left')), money(total(d.members, 'reimbursed')), money(total(d.members, 'reimbursementDue')), '']} cols={[['Member', (m) => { const x = h.setup.members.find((y: any) => y.memberId === m.memberId), info = [x?.phone, x?.email].filter(Boolean).join(', '); return <>{m.name}{info && <small>{info}</small>}</>; }], ['Earned', (m) => amount(m.earned), true], ['Not distributed yet', (m) => amount(m.waiting), true], ['Withdrawn', (m) => amount(m.withdrawn), true], ['Profit left', (m) => amount(m.left), true], ['Reimbursed', (m) => amount(m.reimbursed), true], ['Reimbursement due', (m) => amount(m.reimbursementDue), true], ['Last withdrawal', (m) => date(m.lastWithdrawal) || 'None']]} /></Card>
         <div className="fh-grid">
           <Card className="s7" title="Withdrawal requests" sub="Checked against profit left and the safe balance">{!open.length && <div className="fh-empty">No open requests.</div>}{open.map((r: any) => <div key={r.withdrawalId} className="fh-head" style={{ alignItems: 'center', borderTop: '1px solid var(--border)', padding: '14px 0' }}><div><b style={{ fontSize: 16 }}>{r.member}, {money(r.amount)}</b> <Tag s={r.status} /><p className="fh-sub">{r.kind === 'PROFIT' ? 'Profit' : 'Reimbursement'} from {short(r.company)}</p>{r.reason && <p className="fh-sub">Approved because: {r.reason}</p>}</div><div className="fh-acts">{r.status === 'REQUESTED' ? <Btn pri onClick={() => approve(r)}>Approve</Btn> : <Btn pri onClick={() => pay(r)}>Mark paid</Btn>}<Btn onClick={() => dlg.undo('Reject this request', (reason) => act(r, 'reject')({ reason }))}>Reject</Btn></div></div>)}</Card>
           <Card className="s5" title="Request a withdrawal"><form className="fh-form" onSubmit={request}>

@@ -49,20 +49,24 @@ const DEFAULT_SECTIONS = [{ name: '194J', rate: 10 }, { name: '194C', rate: 2 },
 // Everything the forms need to offer choices
 exports.setup = handle(async (req) => {
   const [cos, others] = await Promise.all([H.companiesFor(req.user), H.companiesFor(req.user, null, { others: true })]), ids = H.ids(cos);
-  const [settings, categories, fields, accounts, members] = await Promise.all([
+  const [settings, categories, fields, accounts, members, splits, dists] = await Promise.all([
     prisma.finSettings.findMany({ where: { companyId: { in: ids } } }), prisma.finCategory.findMany({ where: { companyId: { in: ids } }, orderBy: { name: 'asc' } }),
     prisma.finCustomField.findMany({ where: { companyId: { in: ids } }, orderBy: { label: 'asc' } }),
     prisma.finBankAccount.findMany({ where: { companyId: { in: ids } }, orderBy: { createdAt: 'asc' } }), prisma.finMember.findMany({ orderBy: { createdAt: 'asc' }, include: { user: { select: { userId: true, name: true } } } }),
+    prisma.finShareRule.findMany({ where: { companyId: { in: ids } }, orderBy: F.NEWEST_SPLIT, include: { lines: true } }), prisma.finDistribution.findMany({ where: { companyId: { in: ids }, status: 'FINAL' }, orderBy: { upTo: 'desc' }, select: { companyId: true, upTo: true } }),
   ]);
+  // A new share counts from the start of the present split, unless profit since then is already distributed
+  const shareFrom = (c, rule, last) => { const from = rule ? H.iso(rule.effectiveFrom) : c.startDate; if (!last || from > H.iso(last.upTo)) return from; const next = H.iso(new Date(last.upTo.getTime() + 86400000)); return next > H.today() ? next : H.today(); };
   return {
     role: req.user.role, today: H.today(), otherCompanies: others.map((c) => ({ companyId: c.companyId, name: c.name })),
     companies: cos.map((c) => {
       const s = settings.find((x) => x.companyId === c.companyId), own = categories.filter((x) => x.companyId === c.companyId);
       const names = (kind) => { const mine = own.filter((x) => x.kind === kind), off = new Set(mine.filter((x) => !x.isActive).map((x) => x.name)); return [...new Set([...DEFAULT_CATEGORIES[kind], ...mine.map((x) => x.name)])].map((name) => ({ name, isActive: !off.has(name) })); };
-      return { ...c, minReserve: Number(s?.minReserve ?? 40000), reservePolicy: s?.reservePolicy || 'APPROVAL', gstRates: s?.gstRates || [0, 5, 12, 18, 28, 40], tdsSections: s?.tdsSections?.length ? s.tdsSections : DEFAULT_SECTIONS, paymentMethods: s?.paymentMethods || ['BANK', 'UPI', 'CASH'],
+      const rule = splits.find((x) => x.companyId === c.companyId), last = dists.find((x) => x.companyId === c.companyId);
+      return { ...c, shares: (rule?.lines || []).map((l) => ({ memberId: l.memberId, percent: Number(l.percent) })), shareFrom: shareFrom(c, rule, last), minReserve: Number(s?.minReserve ?? 40000), reservePolicy: s?.reservePolicy || 'APPROVAL', gstRates: s?.gstRates || [0, 5, 12, 18, 28, 40], tdsSections: s?.tdsSections?.length ? s.tdsSections : DEFAULT_SECTIONS, paymentMethods: s?.paymentMethods || ['BANK', 'UPI', 'CASH'],
         categories: { INCOME: names('INCOME'), EXPENSE: names('EXPENSE') }, customFields: fields.filter((x) => x.companyId === c.companyId), bankAccounts: accounts.filter((x) => x.companyId === c.companyId).map(({ bankAccountId, name, bankName, last4, isActive }) => ({ bankAccountId, name, bankName, last4, isActive })) };
     }),
-    members: members.map((m) => ({ memberId: m.memberId, name: m.name, isActive: m.isActive, user: m.user })),
+    members: members.map((m) => ({ memberId: m.memberId, name: m.name, isActive: m.isActive, user: m.user, ...(req.user.role === 'SUPER_ADMIN' && { phone: m.phone, email: m.email }) })),
   };
 });
 
@@ -137,14 +141,15 @@ exports.withdrawalAction = handle(async (req, c, u) => {
   if (!Object.hasOwn(run, action)) throw new FinanceError('Unknown action.');
   await run[action]();
 });
+exports.addMember = handle((req, c, u) => { superOnly(req); const b = req.body; return F.addMember(c, { memberId: text(b.memberId), name: text(b.name, 80), phone: text(b.phone), email: text(b.email, 201), percent: b.percent, effectiveFrom: b.effectiveFrom }, u); });
 exports.saveMember = handle(async (req, _c, u) => {
   superOnly(req);
   const id = req.params.id, name = need(text(req.body.name, 80), 'Name is required.'), userId = text(req.body.userId);
   if (userId) need(await prisma.user.findUnique({ where: { userId }, select: { userId: true } }), 'Login not found.');
   return prisma.$transaction(async (tx) => {
-    const before = id ? need(await tx.finMember.findUnique({ where: { memberId: id } }), 'Member not found.') : null, data = { name, userId, isActive: req.body.isActive !== false };
+    const before = id ? need(await tx.finMember.findUnique({ where: { memberId: id } }), 'Member not found.') : null, after = { name, userId, isActive: req.body.isActive !== false }, data = { ...after, ...(('phone' in req.body || 'email' in req.body) && F.contact({ phone: text(req.body.phone), email: text(req.body.email, 201) })) };
     const m = before ? await tx.finMember.update({ where: { memberId: id }, data }) : await tx.finMember.create({ data });
-    await audit(tx, { userId: u, action: before ? 'UPDATE' : 'CREATE', entity: 'MEMBER', entityId: m.memberId, before: before && { name: before.name, userId: before.userId, isActive: before.isActive }, after: data });
+    await audit(tx, { userId: u, action: before ? 'UPDATE' : 'CREATE', entity: 'MEMBER', entityId: m.memberId, before: before && { name: before.name, userId: before.userId, isActive: before.isActive }, after });
     return { memberId: m.memberId };
   });
 });

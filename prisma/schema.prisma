@@ -924,6 +924,8 @@ model FinMember {
   memberId    String                @id @default(cuid()) @map("member_id")
   name        String                @unique
   userId      String?               @unique @map("user_id")
+  phone       String?
+  email       String?
   isActive    Boolean               @default(true) @map("is_active")
   createdAt   DateTime              @default(now()) @map("created_at")
   user        User?                 @relation(fields: [userId], references: [userId])
@@ -946,7 +948,7 @@ model FinShareRule {
   company         Company        @relation(fields: [companyId], references: [companyId])
   lines           FinShareLine[]
 
-  @@unique([companyId, effectiveFrom])
+  @@index([companyId, effectiveFrom])
   @@map("fin_share_rules")
 }
 

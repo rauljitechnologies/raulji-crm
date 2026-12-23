@@ -218,6 +218,7 @@ router.get( `${FH}/bank-accounts/:id/reconcile`, ...authAdmin, hub.reconciliatio
 router.post(`${FH}/bank-accounts/:id/statement`, ...authAdmin, hub.uploadStatement);
 router.post(`${FH}/bank-accounts/:id/match`,     ...authAdmin, hub.matchBank);
 router.post(`${FH}/transfers`,                   ...authAdmin, hub.transfer);
+router.post(`${FH}/members`,                     ...authAdmin, hub.addMember);
 router.post(`${FH}/shares`,                      ...authAdmin, hub.setShares);
 router.get( `${FH}/distributions/preview`,       ...authAdmin, hub.previewDistribution);
 router.post(`${FH}/distributions`,               ...authAdmin, hub.distribute);

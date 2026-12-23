@@ -4,7 +4,7 @@ const { Prisma } = require('@prisma/client');
 const prisma = require('../../lib/prisma');
 const { FinanceError, paise } = require('./money');
 const { day } = require('./ledger');
-const { position } = require('./profit');
+const { position, NEWEST_SPLIT } = require('./profit');
 
 const iso = (d) => (d ? new Date(d).toISOString().slice(0, 10) : null);
 // "Today" is the business day in India, whatever the server's clock is set to
@@ -149,7 +149,7 @@ async function members(cos, pos, memberId) {
   return { members: list, company: { earned: sum(earned.filter((l) => !l.memberId), (l) => l.amount), waiting: waiting(null) } };
 }
 
-const currentRule = (companyId, at = today()) => prisma.finShareRule.findFirst({ where: { companyId, effectiveFrom: { lte: day(at) } }, orderBy: { effectiveFrom: 'desc' }, include: { lines: { include: { member: { select: { name: true } } } } } });
+const currentRule = (companyId, at = today()) => prisma.finShareRule.findFirst({ where: { companyId, effectiveFrom: { lte: day(at) } }, orderBy: NEWEST_SPLIT, include: { lines: { include: { member: { select: { name: true } } } } } });
 
 async function withdrawals(cos, { memberId, r } = {}) {
   const co = Object.fromEntries(cos.map((c) => [c.companyId, c.name]));
@@ -202,7 +202,7 @@ async function profit(user, q) {
   const cos = await companiesFor(user, q.companyId), r = range(q);
   const pos = await positions(cos, { from: '1900-01-01', to: r.to });
   const [people, asks, dists, rules] = await Promise.all([members(cos, pos), withdrawals(cos), prisma.finDistribution.findMany({ where: { companyId: { in: ids(cos) } }, orderBy: { createdAt: 'desc' }, include: { lines: { include: { member: { select: { name: true } } } } } }),
-    prisma.finShareRule.findMany({ where: { companyId: { in: ids(cos) } }, orderBy: { effectiveFrom: 'desc' }, include: { lines: { include: { member: { select: { name: true } } } } } })]);
+    prisma.finShareRule.findMany({ where: { companyId: { in: ids(cos) } }, orderBy: NEWEST_SPLIT, include: { lines: { include: { member: { select: { name: true } } } } } })]);
   const lines = (l) => l.map((x) => ({ memberId: x.memberId, name: x.member?.name || 'Company', percent: num(x.percent), ...(x.amount !== undefined && { amount: num(x.amount) }) })).sort((a, b) => (a.memberId ? 1 : 0) - (b.memberId ? 1 : 0) || a.name.localeCompare(b.name));
   const name = Object.fromEntries(cos.map((c) => [c.companyId, c.name]));
   return { ...people, positions: pos.map((p) => ({ companyId: p.companyId, company: name[p.companyId], ...p.now })), total: addUp(pos.map((p) => p.now)), withdrawals: asks,
