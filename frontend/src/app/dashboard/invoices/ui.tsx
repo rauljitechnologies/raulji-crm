@@ -779,6 +779,9 @@ export function AssignModal({ inv, cid, onClose, onDone }: any) {
   const [loading, setLoading] = useState(true);
   const [saving,  setSaving]  = useState(false);
   const [sel,     setSel]     = useState<string[]>(Array.isArray(inv.assignedUserIds) ? inv.assignedUserIds : []);
+  // The Finance Hub is offered when the company is in it; this counts the invoice there
+  const wasFin = ['YES', 'ADDED'].includes(inv.finance), canFin = !!inv.finance && (wasFin || inv.status !== 'CANCELLED');
+  const [fin,     setFin]     = useState(wasFin);
   const { toast, ToastContainer } = useToast();
 
   useEffect(() => {
@@ -794,8 +797,9 @@ export function AssignModal({ inv, cid, onClose, onDone }: any) {
   const go = async () => {
     setSaving(true);
     try {
+      if (canFin && fin !== wasFin) await invoiceApi.finance(cid, inv.invoiceId, fin);
       await invoiceApi.assign(cid, inv.invoiceId, sel);
-      toast(sel.length ? `Assigned to ${sel.length} user(s).` : 'Invoice unassigned.');
+      toast(fin !== wasFin ? (fin ? 'Assigned to the Finance Hub.' : 'Removed from the Finance Hub.') : sel.length ? `Assigned to ${sel.length} user(s).` : 'Invoice unassigned.');
       setTimeout(() => { onDone(); onClose(); }, 500);
     } catch (e: any) { toast(e.message, 'err'); setSaving(false); }
   };
@@ -806,8 +810,23 @@ export function AssignModal({ inv, cid, onClose, onDone }: any) {
         <div className="px-6 pt-6 pb-2 flex-shrink-0">
           <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text)', marginBottom: 4 }}>Assign Invoice</div>
           <div style={{ fontSize: 12, color: 'var(--text-2)' }}><strong>{inv.invoiceNumber}</strong> · {inv.clientName}</div>
-          <div style={{ fontSize: 11.5, color: 'var(--text-3)', marginTop: 4 }}>{sel.length} user(s) selected</div>
+          <div style={{ fontSize: 11.5, color: 'var(--text-3)', marginTop: 4 }}>{sel.length} user(s) selected{canFin && fin ? ', Finance Hub' : ''}</div>
         </div>
+        {canFin && (
+          <div className="px-6 pt-2 flex-shrink-0">
+            <label className="flex items-center gap-2.5 px-3 py-2 cursor-pointer transition-colors"
+              style={{ borderRadius: 11, border: `1px solid ${fin ? 'var(--success-ink)' : 'var(--border)'}`, background: fin ? 'var(--success-soft)' : 'transparent' }}>
+              <input type="checkbox" checked={fin} onChange={() => setFin(v => !v)} style={{ accentColor: 'var(--success-ink)' }} />
+              <div className="min-w-0">
+                <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)' }}>Finance Hub</div>
+                <div style={{ fontSize: 10.5, color: 'var(--text-3)' }}>
+                  {fin !== wasFin ? (fin ? (inv.status === 'DRAFT' ? 'A draft is counted once it is sent' : 'Will be counted in Finance') : 'Will be taken out of Finance')
+                    : inv.finance === 'ADDED' ? 'Already counted in Finance' : wasFin ? 'Assigned, counted once it is sent' : 'Count this invoice in Finance'}
+                </div>
+              </div>
+            </label>
+          </div>
+        )}
         <div className="px-6 py-3 flex-1 overflow-y-auto" style={{ maxHeight: '48vh' }}>
           {loading ? (
             <div className="py-3 text-center" style={{ fontSize: 12, color: 'var(--text-3)' }}>Loading users…</div>
@@ -838,7 +857,7 @@ export function AssignModal({ inv, cid, onClose, onDone }: any) {
           )}
         </div>
         <div className="px-6 pt-1 pb-3 flex-shrink-0">
-          <p style={{ fontSize: 11, color: 'var(--text-3)' }}>Selected users will see this invoice in their account and can edit it. Uncheck all to unassign.</p>
+          <p style={{ fontSize: 11, color: 'var(--text-3)' }}>Selected users will see this invoice in their account and can edit it. Uncheck all users to unassign.</p>
         </div>
         <div className="px-6 pb-6 flex gap-2 flex-shrink-0">
           <Btn variant="secondary" onClick={onClose} className="flex-1 justify-center">Cancel</Btn>
