@@ -1121,6 +1121,7 @@ model FinEntry {
   percent         Decimal?        @db.Decimal(6, 3)
   amount          Decimal         @db.Decimal(14, 2)
   gstAmount       Decimal         @default(0) @map("gst_amount") @db.Decimal(14, 2) // on top of amount, income only
+  tdsAmount       Decimal         @default(0) @map("tds_amount") @db.Decimal(14, 2) // kept back by the client, income only
   date            DateTime        @db.Date
   status          String          @default("PAID") // PAID / PENDING / REVERSED
   bankAccountId   String?         @map("bank_account_id")

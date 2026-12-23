@@ -110,7 +110,7 @@ async function restoreReceipts(tx, companyId, invoiceId, sameBill, userId) {
   if (gone.length) await tx.finReceipt.updateMany({ where: { invoiceId, status: 'REMOVED' }, data: { status: 'REVERSED' } });
   if (!sameBill) return { restored: 0, dropped: gone.length };
   for (const g of gone) {
-    const r = await recordReceiptTx(tx, companyId, invoiceId, g, userId, await undoDate(tx, companyId, g.date));
+    const r = await recordReceiptTx(tx, companyId, invoiceId, { ...g, gstAmount: rupees(paise(g.settled) - paise(g.taxablePart)) }, userId, await undoDate(tx, companyId, g.date));
     await tx.finReceipt.update({ where: { receiptId: r.receiptId }, data: { tdsCertificate: g.tdsCertificate, tdsStatus: g.tdsStatus } });
     await tx.finAttachment.updateMany({ where: { entityType: 'RECEIPT', entityId: g.receiptId }, data: { entityId: r.receiptId } });
   }
@@ -136,7 +136,12 @@ async function recordReceiptTx(tx, companyId, invoiceId, b, userId, ledgerDate) 
   if (settled > total - before.settled) throw new FinanceError(`Only ${show(total - before.settled)} is outstanding on this invoice.`);
   if (before.tds + tds > taxable) throw new FinanceError('TDS is more than the taxable amount.');
   // Taxable part is cumulative, so part payments add up to exactly the invoice's taxable amount
-  const taxablePart = Math.round(taxable * (before.settled + settled) / total) - before.taxable;
+  // unless the GST in this payment was given. Together the payments must match the bill.
+  const gstLeft = total - taxable - (before.settled - before.taxable), low = Math.max(0, settled - (taxable - before.taxable)), high = Math.min(settled, gstLeft);
+  const given = b.gstAmount !== undefined && b.gstAmount !== null && b.gstAmount !== '', share = settled - (Math.round(taxable * (before.settled + settled) / total) - before.taxable);
+  const gst = given ? nonNegative(b.gstAmount, 'GST') : Math.min(high, Math.max(low, share));
+  if (gst < low || gst > high) throw new FinanceError(low === high ? `The GST in this payment must be ${show(low)} to match the invoice.` : `The GST in this payment must be between ${show(low)} and ${show(high)}.`);
+  const taxablePart = settled - gst;
   const ref = { bankAccountId: need(text(b.bankAccountId), 'Bank account is required.') };
   const j = await post(tx, { companyId, date: ledgerDate || date, kind: 'RECEIPT', sourceType: 'INVOICE_RECEIPT', sourceId: invoiceId, memo: inv.invoiceNumber, userId, lines: [
     dr('BANK', bank, ref), dr('TDS_RECEIVABLE', tds), dr('EXPENSE', charges + discount + other), cr('RECEIVABLE', settled),
@@ -237,10 +242,10 @@ async function reverseExpense(companyId, expenseId, { date, reason }, userId) {
 }
 
 // ── Custom entries ───────────────────────────────────────────
-function entryLines(treatment, up, p, { bankAccountId, memberId }, gst = 0) {
+function entryLines(treatment, up, p, { bankAccountId, memberId }, gst = 0, tds = 0) {
   const s = up ? p : -p, bank = { bankAccountId }, who = { memberId };
   switch (treatment) {
-    case 'INCOME':  return [bankAccountId ? dr('BANK', p + gst, bank) : dr('RECEIVABLE', p + gst), cr(bankAccountId ? 'INCOME' : 'INCOME_PENDING', p), cr('GST_OUTPUT', gst)];
+    case 'INCOME':  return [dr('TDS_RECEIVABLE', tds), bankAccountId ? dr('BANK', p + gst - tds, bank) : dr('RECEIVABLE', p + gst), cr(bankAccountId ? 'INCOME' : 'INCOME_PENDING', p), cr('GST_OUTPUT', gst)];
     case 'EXPENSE': return memberId ? [dr('EXPENSE', p), cr('MEMBER_REIMBURSEMENT', p, who)] : bankAccountId ? [dr('EXPENSE', p), cr('BANK', p, bank)] : [dr('EXPENSE_PENDING', p), cr('PAYABLE', p)];
     case 'GST':     return [dr('ADJUSTMENT', s), cr('GST_OUTPUT', s)];                 // INCREASE = more GST to pay
     case 'TDS':     return [dr('TDS_RECEIVABLE', s), cr('ADJUSTMENT', s)];             // INCREASE = more credit
@@ -257,21 +262,23 @@ async function createEntry(companyId, b, userId) {
   const base = hasPercent ? positive(b.baseAmount, 'Base amount') : null;
   if (hasPercent && !(Number(b.percent) > 0 && Number(b.percent) <= 100)) throw new FinanceError('Percentage must be between 0 and 100.');
   const p = hasPercent ? Math.round(base * Number(b.percent) / 100) : positive(b.amount, 'Amount');
-  const gst = nonNegative(b.gstAmount, 'GST');
+  const gst = nonNegative(b.gstAmount, 'GST'), tds = nonNegative(b.tdsAmount, 'TDS');
   if (gst && treatment !== 'INCOME') throw new FinanceError('GST can only be added to income.');
+  if (tds && (treatment !== 'INCOME' || !b.bankAccountId)) throw new FinanceError('TDS can only be added to income that has come in.');
+  if (tds > p) throw new FinanceError('TDS is more than the amount before GST.');
   if (treatment === 'OWED') need(b.memberId, 'Choose the member.');
   if (treatment === 'CAPITAL') need(b.bankAccountId, 'Choose the bank account.');
   if (treatment === 'EXPENSE' && b.memberId && b.bankAccountId) throw new FinanceError('Choose either a member or a bank account, not both.');
-  const lines = entryLines(treatment, direction === 'INCREASE', p, b, gst), date = day(b.date);
+  const lines = entryLines(treatment, direction === 'INCREASE', p, b, gst, tds), date = day(b.date);
   const pending = ['INCOME', 'EXPENSE'].includes(treatment) && !b.bankAccountId && !(treatment === 'EXPENSE' && b.memberId);
   return withCompany(companyId, async (tx) => {
     if (b.memberId) await member(tx, b.memberId);
     const e = await tx.finEntry.create({ data: {
-      companyId, name, type: text(b.type) || 'Other', category: text(b.category), treatment, direction, baseAmount: base === null ? null : rupees(base), percent: hasPercent ? Number(b.percent) : null, amount: rupees(p), gstAmount: rupees(gst), date,
+      companyId, name, type: text(b.type) || 'Other', category: text(b.category), treatment, direction, baseAmount: base === null ? null : rupees(base), percent: hasPercent ? Number(b.percent) : null, amount: rupees(p), gstAmount: rupees(gst), tdsAmount: rupees(tds), date,
       status: pending ? 'PENDING' : 'PAID', bankAccountId: b.bankAccountId || null, memberId: b.memberId || null, description: text(b.description), customValues: b.customValues || {}, createdByUserId: userId || null,
     } });
     await post(tx, { companyId, date, kind: 'ENTRY', sourceType: 'ENTRY', sourceId: e.entryId, memo: name, userId, lines });
-    await audit(tx, { companyId, userId, action: 'CREATE', entity: 'ENTRY', entityId: e.entryId, after: { name, treatment, direction, amount: rupees(p), gst: rupees(gst) }, reason: text(b.description) });
+    await audit(tx, { companyId, userId, action: 'CREATE', entity: 'ENTRY', entityId: e.entryId, after: { name, treatment, direction, amount: rupees(p), gst: rupees(gst), tds: rupees(tds) }, reason: text(b.description) });
     return e;
   });
 }

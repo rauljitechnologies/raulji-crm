@@ -271,6 +271,15 @@ test('income without an invoice: GST is apart from profit and can be reversed', 
   assert.deepEqual([e.amount, e.gst, e.total], [1000.5, 180.09, 1180.59]);
   await ok(boss, 'POST', `${co(B)}/entries/${entryId}/reverse`, { reason: 'Typed twice', date: '2026-08-05' });
   assert.deepEqual(await read(), before);
+  // TDS the client kept back: less money in the bank, the same income and GST
+  await no(400, /TDS is more/, boss, 'POST', `${co(B)}/entries`, { ...b, tdsAmount: 1000.51 });
+  await no(400, /TDS can only/, boss, 'POST', `${co(B)}/entries`, { ...b, tdsAmount: 5, bankAccountId: undefined });
+  const tdsNow = async () => { const o = await see(`overview?companyId=${B}`), t = await see(`tax?companyId=${B}`); return [o.tds.deducted, o.total.now.tdsReceivable, o.billing.net, t.tds.reduce((s, x) => s + x.tds, 0)]; }, tds0 = await tdsNow();
+  const cut = await ok(boss, 'POST', `${co(B)}/entries`, { ...b, tdsAmount: 100 });
+  assert.deepEqual((await read()).map((x, i) => Math.round((x - before[i]) * 100) / 100), [1080.59, 180.09, 1000.5, 1000.5, 180.09, 1180.59, 1080.59, 180.09]);
+  assert.deepEqual((await tdsNow()).map((x, i) => Math.round((x - tds0[i]) * 100) / 100), [100, 100, 900.5, 100]);
+  await ok(boss, 'POST', `${co(B)}/entries/${cut.entryId}/reverse`, { reason: 'Test', date: '2026-08-05' });
+  assert.deepEqual([await read(), await tdsNow()], [before, tds0]);
   const later = await ok(boss, 'POST', `${co(B)}/entries`, { ...b, bankAccountId: undefined });
   await ok(boss, 'POST', `${co(B)}/entries/${later.entryId}/settle`, { bankAccountId: bankB, date: '2026-08-06' });
   assert.equal(Math.round(((await read())[0] - before[0]) * 100), 118059);
@@ -374,6 +383,24 @@ test('an expense or profit taken can be edited', async () => {
   await no(403, /./, ...taken({ amount: 1 }, sagar));
   await ok(boss, 'POST', `${co(B)}/withdrawals/${withdrawalId}/reverse`, { reason: 'Test' });
   assert.deepEqual(await read(), start);
+});
+
+test('the GST in a payment can be given, and all payments still match the bill', async () => {
+  const id = await crmInvoice(boss, B, { clientName: 'Gst', amount: 1000, invoiceDate: '2026-07-01', dueDate: '2026-07-31' }), rec = () => prisma.finReceipt.findMany({ where: { invoiceId: id, status: 'POSTED' }, orderBy: { createdAt: 'asc' } });
+  await ok(boss, 'POST', `${co(B)}/invoices/${id}/import`, {});
+  const pay = (b) => [boss, 'POST', `${co(B)}/invoices/${id}/receipts`, { bankAccountId: bankB, date: '2026-07-05', ...b }], parts = async () => (await rec()).map((r) => [Number(r.settled), Number(r.taxablePart)]);
+  await no(400, /between ₹0 and ₹180/, ...pay({ bankAmount: 500, gstAmount: 181 }));
+  await no(400, /must be ₹180/, ...pay({ bankAmount: 1180, gstAmount: 100 }));
+  await ok(...pay({ bankAmount: 500, gstAmount: 180 }));
+  await ok(...pay({ bankAmount: 100, gstAmount: 0 }));
+  await no(400, /must be ₹0/, ...pay({ bankAmount: 580, gstAmount: 5 }));
+  await prisma.invoice.update({ where: { invoiceId: id }, data: { inFinance: true } });
+  await ok(boss, 'PUT', `/companies/${B}/invoices/${id}/finance`, { inFinance: false });
+  await ok(boss, 'PUT', `/companies/${B}/invoices/${id}/finance`, { inFinance: true });
+  assert.deepEqual(await parts(), [[500, 320], [100, 100]]);
+  await ok(...pay({ bankAmount: 580 }));
+  assert.deepEqual(await parts(), [[500, 320], [100, 100], [580, 580]]);
+  await ok(boss, 'PUT', `/companies/${B}/invoices/${id}/finance`, { inFinance: false });
 });
 
 test('CSV text cannot start a formula', async () => {

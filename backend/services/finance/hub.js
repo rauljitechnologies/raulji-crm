@@ -133,7 +133,7 @@ async function expenses(cos, r, { category, memberId } = {}) {
 async function entries(cos, r) {
   const co = Object.fromEntries(cos.map((c) => [c.companyId, c.name]));
   return (await prisma.finEntry.findMany({ where: { companyId: { in: ids(cos) }, ...(r && { date: { gte: day(r.from), lte: day(r.to) } }) }, orderBy: [{ date: 'desc' }, { createdAt: 'desc' }], include: { member: true, bankAccount: true } }))
-    .map((e) => ({ entryId: e.entryId, companyId: e.companyId, company: co[e.companyId], name: e.name, type: e.type, category: e.category, treatment: e.treatment, direction: e.direction, amount: num(e.amount), gst: num(e.gstAmount), total: sum([e.amount, e.gstAmount], num), percent: e.percent === null ? null : num(e.percent), date: iso(e.date), status: e.status, member: e.member?.name || null, account: e.bankAccount?.name || null, description: e.description, customValues: e.customValues }));
+    .map((e) => ({ entryId: e.entryId, companyId: e.companyId, company: co[e.companyId], name: e.name, type: e.type, category: e.category, treatment: e.treatment, direction: e.direction, amount: num(e.amount), gst: num(e.gstAmount), total: sum([e.amount, e.gstAmount], num), tds: num(e.tdsAmount), received: (paise(e.amount) + paise(e.gstAmount) - paise(e.tdsAmount)) / 100, percent: e.percent === null ? null : num(e.percent), date: iso(e.date), status: e.status, member: e.member?.name || null, account: e.bankAccount?.name || null, description: e.description, customValues: e.customValues }));
 }
 
 // Income entered on the invoices page without an invoice number
@@ -185,11 +185,11 @@ async function overview(user, q) {
     ...asks.filter((w) => w.status === 'REQUESTED').map((w) => ({ kind: 'WITHDRAWAL', label: `${w.member}, ${w.kind === 'PROFIT' ? 'withdrawal' : 'reimbursement'} request`, due: w.requestedOn, amount: w.amount })),
     ...pos.filter((p) => p.now.gstDue > 0).map((p) => ({ kind: 'GST', label: `GST payable, ${name[p.companyId]}`, due: null, amount: p.now.gstDue })),
   ].sort((a, b) => (a.kind === 'OVERDUE' ? 0 : 1) - (b.kind === 'OVERDUE' ? 0 : 1) || String(a.due || '9').localeCompare(String(b.due || '9')));
-  const received = plus(sum(receipts, (x) => x.bankAmount), extra('total')), gstIn = plus(sum(receipts, (x) => (paise(x.settled) - paise(x.taxablePart)) / 100), extra('gst'));
+  const received = plus(sum(receipts, (x) => x.bankAmount), extra('received')), gstIn = plus(sum(receipts, (x) => (paise(x.settled) - paise(x.taxablePart)) / 100), extra('gst'));
   return {
     range: r, companies: cos.map((c) => ({ ...c, ...pos.find((p) => p.companyId === c.companyId) })), total: { now: addUp(pos.map((p) => p.now)), period: addUp(pos.map((p) => p.period)) }, months,
     billing: { taxable: plus(sum(bills, (i) => i.taxable), extra('amount')), gst: plus(sum(bills, (i) => i.gst), extra('gst')), billed: plus(sum(bills, (i) => i.total), extra('total')), received, deductions: sum(receipts, (x) => (paise(x.charges) + paise(x.discount) + paise(x.other)) / 100), gstCollected: gstIn, net: plus(received, -gstIn) },
-    tds: { deducted: sum(receipts, (x) => x.tds), verified: sum(receipts.filter((x) => x.tdsStatus === 'VERIFIED'), (x) => x.tds), pending: sum(receipts.filter((x) => x.tds && x.tdsStatus === 'PENDING'), (x) => x.tds) },
+    tds: { deducted: plus(sum(receipts, (x) => x.tds), extra('tds')), verified: sum(receipts.filter((x) => x.tdsStatus === 'VERIFIED'), (x) => x.tds), pending: plus(sum(receipts.filter((x) => x.tds && x.tdsStatus === 'PENDING'), (x) => x.tds), extra('tds')) },
     ...people, attention: attention.slice(0, 12),
     pendingWithdrawals: sum(asks.filter((w) => ['REQUESTED', 'APPROVED'].includes(w.status)), (w) => w.amount),
     recent: recent.map((j) => ({ journalId: j.journalId, date: iso(j.date), kind: j.kind, reversal: !!j.reversalOfId, memo: j.memo, company: name[j.companyId], account: j.lines.map((l) => l.bankAccount.name).join(' / '), amount: sum(j.lines, (l) => l.debit) - sum(j.lines, (l) => l.credit) })),
@@ -199,8 +199,8 @@ async function overview(user, q) {
 async function tax(user, q) {
   const cos = await companiesFor(user, q.companyId), r = range(q);
   if (!cos.length) return { months: [], tds: [], byType: [], due: 0 };
-  const [months, pos, periods, paid, inv] = await Promise.all([byMonth(ids(cos), r), positions(cos, r), prisma.finGstPeriod.findMany({ where: { companyId: { in: ids(cos) } } }),
-    prisma.finJournalLine.findMany({ where: { account: 'GST_PAID', journal: { companyId: { in: ids(cos) }, date: { lte: day(r.to) } } }, include: { journal: true } }), invoices(cos)]);
+  const [months, pos, periods, paid, inv, entered] = await Promise.all([byMonth(ids(cos), r), positions(cos, r), prisma.finGstPeriod.findMany({ where: { companyId: { in: ids(cos) } } }),
+    prisma.finJournalLine.findMany({ where: { account: 'GST_PAID', journal: { companyId: { in: ids(cos) }, date: { lte: day(r.to) } } }, include: { journal: true } }), invoices(cos), entries(cos, r)]);
   const gst = months.map((m) => {
     const [y, n] = m.month.split('-').map(Number), mine = periods.filter((p) => p.year === y && p.month === n), keys = new Set(mine.map((p) => p.periodId));
     const lines = paid.filter((l) => keys.has(l.journal.sourceId)), amount = (sum(lines, (l) => l.debit) * 100 - sum(lines, (l) => l.credit) * 100) / 100;
@@ -210,6 +210,7 @@ async function tax(user, q) {
   const posted = inv.filter((i) => i.posted && inRange(i.date, r));
   const byType = Object.keys(GST_NAME).map((t) => { const l = posted.filter((i) => i.gstType === t); return { type: GST_NAME[t], invoices: l.length, taxable: sum(l, (i) => i.taxable), gst: sum(l, (i) => i.gst) }; }).filter((t) => t.invoices);
   const tds = inv.filter((i) => i.posted).flatMap((i) => i.receipts.filter((x) => x.status === 'POSTED' && x.tds > 0 && inRange(x.date, r)).map((x) => ({ ...x, companyId: i.companyId, company: i.company, number: i.number, client: i.client, rate: x.taxablePart ? Math.round(x.tds / x.taxablePart * 10000) / 100 : 0 })));
+  tds.push(...entered.filter((e) => e.tds > 0 && e.status !== 'REVERSED').map((e) => ({ receiptId: e.entryId, date: e.date, companyId: e.companyId, company: e.company, number: DIRECT, client: e.name, section: null, taxablePart: e.amount, rate: Math.round(e.tds / e.amount * 10000) / 100, tds: e.tds, certificate: null, tdsStatus: 'PENDING', direct: true })));
   return { range: r, months: gst, byType, tds, due: addUp(pos.map((p) => p.now)).gstDue, tdsReceivable: addUp(pos.map((p) => p.now)).tdsReceivable };
 }
 
