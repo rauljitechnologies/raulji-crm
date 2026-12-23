@@ -222,6 +222,16 @@ test('no bank account is ever asked for', async () => {
   await ok(boss, 'POST', `${co(c)}/invoices/${i}/import`, {});
   await ok(boss, 'POST', `${co(c)}/invoices/${i}/receipts`, { bankAccountId: accounts[0].bankAccountId, date: '2026-05-02', bankAmount: 1180 });
   assert.equal((await see(`overview?companyId=${c}`)).total.now.bank, 1180);
+  // the net total is what was received less the GST in it; expenses and withdrawals stay out of it
+  const net = async () => { const b = (await see(`overview?companyId=${c}`)).billing; return [b.received, b.gstCollected, b.net]; }, bankAccountId = accounts[0].bankAccountId;
+  const two = await crmInvoice(boss, c, { clientName: 'Tds', amount: 1000, invoiceDate: '2026-05-05', dueDate: '2026-05-31' });
+  await ok(boss, 'POST', `${co(c)}/invoices/${two}/import`, {});
+  await ok(boss, 'POST', `${co(c)}/invoices/${two}/receipts`, { bankAccountId, date: '2026-05-06', bankAmount: 1080, tdsAmount: 100 });
+  assert.deepEqual(await net(), [2260, 360, 1900]);
+  await ok(boss, 'POST', `${co(c)}/drawings`, { memberId: sm, bankAccountId, amount: 300, date: '2026-06-10', comment: 'Taken' });
+  assert.deepEqual(await net(), [2260, 360, 1900]);
+  const o = await see(`overview?companyId=${c}`);
+  assert.deepEqual([o.billing.billed, o.billing.taxable, o.billing.gst, o.tds.deducted], [2360, 2000, 360, 100]);
   await prisma.company.update({ where: { companyId: c }, data: { status: 'INACTIVE' } });
 });
 

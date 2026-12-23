@@ -18,6 +18,8 @@ export const total = add;
 type Hub = { setup: any; reload: () => Promise<void>; companyId: string; setCompanyId: (v: string) => void; range: { from: string; to: string }; setRange: (r: any) => void; filter: any; company: (id?: string) => any; active: any[]; toast: (m: string, t?: 'ok' | 'err') => void; superAdmin: boolean };
 const Ctx = createContext<Hub>(null as any);
 export const useHub = () => useContext(Ctx);
+// The hub opens on everything since the first company's accounts began
+const firstDay = (setup: any): string => setup.companies.map((c: any) => c.startDate).filter(Boolean).sort()[0] || fyStart(setup.today);
 const fyStart = (d: string) => `${+d.slice(0, 4) - (d.slice(5, 7) < '04' ? 1 : 0)}-04-01`;
 
 export function HubProvider({ children, fallback }: { children: React.ReactNode; fallback: (error: string) => React.ReactNode }) {
@@ -30,7 +32,7 @@ export function HubProvider({ children, fallback }: { children: React.ReactNode;
   const setCompanyId = (v: string) => { setCo(v); sessionStorage.setItem('fh-company', v); };
   if (error) return <>{fallback(error)}</>;
   if (!setup) return <div className="fh"><div className="fh-in"><div className="fh-empty" role="status">Loading…</div></div></div>;
-  const known = companyId === 'ALL' || setup.companies.some((c: any) => c.companyId === companyId) ? companyId : 'ALL', r = range || { from: fyStart(setup.today), to: setup.today };
+  const known = companyId === 'ALL' || setup.companies.some((c: any) => c.companyId === companyId) ? companyId : 'ALL', r = range || { from: firstDay(setup), to: setup.today };
   const company = (id?: string) => setup.companies.find((c: any) => c.companyId === id);
   return (
     <Ctx.Provider value={{ setup, reload, companyId: known, setCompanyId, range: r, setRange, filter: { companyId: known, ...r }, company, active: setup.companies.filter((c: any) => c.startDate), toast, superAdmin: setup.role === 'SUPER_ADMIN' }}>
@@ -91,7 +93,7 @@ export function Page({ title, sub, actions, filter = true, load, extra, children
 }
 export function Filter({ children }: { children?: React.ReactNode }) {
   const h = useHub(), t = h.setup.today, y = fyStart(t), last = `${+y.slice(0, 4) - 1}-04-01`;
-  const presets: any = { fy: { from: y, to: t }, month: { from: t.slice(0, 8) + '01', to: t }, last: { from: last, to: `${y.slice(0, 4)}-03-31` } };
+  const presets: any = { start: { from: firstDay(h.setup), to: t }, fy: { from: y, to: t }, month: { from: t.slice(0, 8) + '01', to: t }, last: { from: last, to: `${y.slice(0, 4)}-03-31` } };
   const match = Object.keys(presets).find((k) => presets[k].from === h.range.from && presets[k].to === h.range.to), [custom, setCustom] = useState(!match);
   return (
     <div className="fh-head" style={{ alignItems: 'center' }}>
@@ -100,7 +102,7 @@ export function Filter({ children }: { children?: React.ReactNode }) {
         {children}
         {custom && (['from', 'to'] as const).map((k) => <label key={k} className="fh-field"><input type="date" aria-label={k === 'from' ? 'From date' : 'To date'} value={h.range[k]} onChange={(e) => e.target.value && h.setRange({ ...h.range, [k]: e.target.value })} /></label>)}
         <label className="fh-field"><select aria-label="Period" value={custom ? 'custom' : match} onChange={(e) => { const v = e.target.value; setCustom(v === 'custom'); if (presets[v]) h.setRange(presets[v]); }}>
-          <option value="fy">This financial year</option><option value="month">This month</option><option value="last">Last financial year</option><option value="custom">Choose dates</option>
+          <option value="start">From {date(presets.start.from, true)}</option><option value="fy">This financial year</option><option value="month">This month</option><option value="last">Last financial year</option><option value="custom">Choose dates</option>
         </select></label>
       </div>
     </div>

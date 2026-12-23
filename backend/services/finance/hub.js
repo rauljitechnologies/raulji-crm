@@ -185,9 +185,10 @@ async function overview(user, q) {
     ...asks.filter((w) => w.status === 'REQUESTED').map((w) => ({ kind: 'WITHDRAWAL', label: `${w.member}, ${w.kind === 'PROFIT' ? 'withdrawal' : 'reimbursement'} request`, due: w.requestedOn, amount: w.amount })),
     ...pos.filter((p) => p.now.gstDue > 0).map((p) => ({ kind: 'GST', label: `GST payable, ${name[p.companyId]}`, due: null, amount: p.now.gstDue })),
   ].sort((a, b) => (a.kind === 'OVERDUE' ? 0 : 1) - (b.kind === 'OVERDUE' ? 0 : 1) || String(a.due || '9').localeCompare(String(b.due || '9')));
+  const received = plus(sum(receipts, (x) => x.bankAmount), extra('total')), gstIn = plus(sum(receipts, (x) => (paise(x.settled) - paise(x.taxablePart)) / 100), extra('gst'));
   return {
     range: r, companies: cos.map((c) => ({ ...c, ...pos.find((p) => p.companyId === c.companyId) })), total: { now: addUp(pos.map((p) => p.now)), period: addUp(pos.map((p) => p.period)) }, months,
-    billing: { taxable: plus(sum(bills, (i) => i.taxable), extra('amount')), gst: plus(sum(bills, (i) => i.gst), extra('gst')), billed: plus(sum(bills, (i) => i.total), extra('total')), received: plus(sum(receipts, (x) => x.bankAmount), extra('total')), deductions: sum(receipts, (x) => (paise(x.charges) + paise(x.discount) + paise(x.other)) / 100), gstCollected: plus(sum(receipts, (x) => (paise(x.settled) - paise(x.taxablePart)) / 100), extra('gst')) },
+    billing: { taxable: plus(sum(bills, (i) => i.taxable), extra('amount')), gst: plus(sum(bills, (i) => i.gst), extra('gst')), billed: plus(sum(bills, (i) => i.total), extra('total')), received, deductions: sum(receipts, (x) => (paise(x.charges) + paise(x.discount) + paise(x.other)) / 100), gstCollected: gstIn, net: plus(received, -gstIn) },
     tds: { deducted: sum(receipts, (x) => x.tds), verified: sum(receipts.filter((x) => x.tdsStatus === 'VERIFIED'), (x) => x.tds), pending: sum(receipts.filter((x) => x.tds && x.tdsStatus === 'PENDING'), (x) => x.tds) },
     ...people, attention: attention.slice(0, 12),
     pendingWithdrawals: sum(asks.filter((w) => ['REQUESTED', 'APPROVED'].includes(w.status)), (w) => w.amount),
