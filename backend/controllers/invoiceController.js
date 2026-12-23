@@ -3,6 +3,7 @@
 const prisma = require('../lib/prisma');
 const pdfSvc  = require('../services/pdfService');
 const { financeState } = require('../services/finance/hub');
+const accounts = require('../services/finance/posting');
 
 const calcTotals = (items) => {
   let subtotal = 0, totalGst = 0, totalDiscount = 0;
@@ -199,6 +200,7 @@ exports.updateInvoice = async (req, res) => {
     }
     const result = await prisma.invoice.updateMany({ where: { invoiceId: id, companyId, ...ownerScope(req) }, data: updateData });
     if (!result.count) return res.status(404).json({ success: false, error: { message: 'Invoice not found or not permitted.' } });
+    await addIfAssigned(id, req.user?.userId);
     return res.json({ success: true, message: 'Updated.' });
   } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
 };
@@ -241,20 +243,41 @@ exports.assignInvoice = async (req, res) => {
 };
 
 // ── ASSIGN TO FINANCE (ADMIN) ─────────────────────────────────
-// Only assigned invoices can be used in the Finance Hub. Nothing else on the
-// invoice changes.
+// Assigning puts the invoice's bill into the Finance Hub accounts; a draft waits
+// until it is sent. Taking the assignment back takes the bill out again.
 exports.assignFinance = async (req, res) => {
+  const refuse = (message) => res.status(409).json({ success: false, error: { message } });
   try {
-    const { id, companyId } = req.params, inFinance = req.body.inFinance === true;
-    const inv = await prisma.invoice.findFirst({ where: { invoiceId: id, companyId }, select: { invoiceId: true, status: true, inFinance: true } });
+    const { id, companyId } = req.params, on = req.body.inFinance === true, where = { invoiceId: id };
+    const inv = await prisma.invoice.findFirst({ where: { invoiceId: id, companyId } });
     if (!inv) return res.status(404).json({ success: false, error: { message: 'Invoice not found.' } });
     const state = (await financeState(companyId, [inv]))[id];
-    if (!state) return res.status(409).json({ success: false, error: { message: 'This company is not in the Finance Hub.' } });
-    if (inFinance && inv.status === 'CANCELLED') return res.status(409).json({ success: false, error: { message: 'A cancelled invoice cannot be assigned to Finance.' } });
-    if (!inFinance && state === 'ADDED') return res.status(409).json({ success: false, error: { message: 'This invoice is already in the Finance Hub accounts. Remove it there first.' } });
-    await prisma.invoice.update({ where: { invoiceId: id }, data: { inFinance } });
-    return res.json({ success: true, message: inFinance ? 'Assigned to Finance.' : 'Removed from Finance.' });
-  } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
+    if (!state) return refuse('This company is not in the Finance Hub.');
+    if (on && inv.status === 'CANCELLED') return refuse('A cancelled invoice cannot be assigned to Finance.');
+    if (on && state !== 'ADDED') {
+      await prisma.invoice.update({ where, data: { inFinance: true } });
+      try { if (inv.status !== 'DRAFT') await accounts.postInvoice(companyId, id, req.user.userId); }
+      catch (err) { await prisma.invoice.update({ where, data: { inFinance: inv.inFinance } }); throw err; }
+    }
+    if (!on) {
+      if (state === 'ADDED') await accounts.reverseInvoice(companyId, id, { reason: 'Finance assignment removed on the CRM Invoices page' }, req.user.userId);
+      await prisma.invoice.update({ where, data: { inFinance: false } });
+    }
+    return res.json({ success: true, data: { finance: !on ? 'NO' : inv.status === 'DRAFT' && state !== 'ADDED' ? 'YES' : 'ADDED' } });
+  } catch (err) {
+    if (err.name === 'FinanceError') return refuse(err.message);
+    return res.status(500).json({ success: false, error: { message: err.message } });
+  }
+};
+
+// An assigned draft enters the accounts once it is sent or paid. An invoice already
+// there is never touched, and a problem here never stops the CRM's own action.
+const addIfAssigned = async (invoiceId, userId) => {
+  try {
+    const inv = await prisma.invoice.findUnique({ where: { invoiceId } });
+    if (!inv?.inFinance || ['DRAFT', 'CANCELLED'].includes(inv.status)) return;
+    if ((await financeState(inv.companyId, [inv]))[invoiceId] === 'YES') await accounts.postInvoice(inv.companyId, invoiceId, userId);
+  } catch (err) { console.error('[invoice] not added to the Finance Hub:', invoiceId, err.message); }
 };
 
 // ── DELETE / CANCEL ───────────────────────────────────────────
@@ -283,6 +306,7 @@ exports.markPaid = async (req, res) => {
     if (transactionId !== undefined) upd.transactionId = transactionId;
     if (tds > 0)                     { upd.tdsAmount = tds; upd.tdsRate = +(tdsRate || 0); }
     await prisma.invoice.update({ where: { invoiceId: id }, data: upd });
+    await addIfAssigned(id, req.user?.userId);
     return res.json({ success: true, data: { status, paidAmount: paid, tdsAmount: tds } });
   } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
 };
@@ -292,6 +316,7 @@ exports.sendInvoice = async (req, res) => {
   try {
     const result = await prisma.invoice.updateMany({ where: { invoiceId: req.params.id, companyId: req.params.companyId, ...ownerScope(req) }, data: { status: 'SENT', sentAt: new Date() } });
     if (!result.count) return res.status(404).json({ success: false, error: { message: 'Invoice not found or not permitted.' } });
+    await addIfAssigned(req.params.id, req.user?.userId);
     return res.json({ success: true, message: `Sent via ${req.body.channel || 'email'}.` });
   } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
 };

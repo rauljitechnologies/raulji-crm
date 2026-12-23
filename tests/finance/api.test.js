@@ -140,7 +140,7 @@ test('the CRM and the hub never change each other', async () => {
   await ok(admin, 'POST', `${co(A)}/invoices/${g}/remove`, { reason: 'Wrong one' });
   assert.equal((await crm(g)).status, 'SENT');
   await prisma.invoice.update({ where: { invoiceId: g }, data: { clientName: 'Gamma Ltd' } });
-  await ok(admin, 'POST', `${co(A)}/invoices/${g}/import`, {});
+  await ok(admin, 'PUT', `/companies/${A}/invoices/${g}/finance`, { inFinance: true });
   assert.equal((await see('invoices')).find((i) => i.invoiceId === g).client, 'Gamma Ltd');
   await ok(admin, 'POST', `${co(A)}/invoices/${g}/remove`, { reason: 'Wrong one' });
   assert.equal((await see(`overview?companyId=${A}`)).total.now.receivable, 0);
@@ -268,22 +268,39 @@ test('income without an invoice: GST is apart from profit and can be reversed', 
   assert.equal(await prisma.invoice.count(), crm);
 });
 
-test('only invoices assigned to Finance reach the hub', async () => {
-  const id = await crmInvoice(admin, A, { clientName: 'Delta', amount: 1000, invoiceDate: '2026-06-01', dueDate: '2026-06-30' }), put = (who, inFinance) => [who, 'PUT', `/companies/${A}/invoices/${id}/finance`, { inFinance }];
-  const hub = async () => (await see(`invoices?companyId=${A}`)).some((i) => i.invoiceId === id), crm = async (who) => (await ok(who, 'GET', `/companies/${A}/invoices?limit=500`)).invoices.find((i) => i.invoiceId === id)?.finance, billed = async () => (await see(`overview?companyId=${A}`)).billing.billed;
-  await ok(...put(admin, false));
-  const start = await billed();
-  assert.deepEqual([await hub(), await crm(admin)], [false, 'NO']);
+test('assigning an invoice to Finance counts it, and taking it back undoes that', async () => {
+  const make = async (over) => { const id = await crmInvoice(admin, A, { clientName: 'Delta', amount: 1000, invoiceDate: '2026-06-01', dueDate: '2026-06-30' }); await prisma.invoice.update({ where: { invoiceId: id }, data: { inFinance: false, ...over } }); return id; };
+  const put = (id, inFinance, who = admin) => [who, 'PUT', `/companies/${A}/invoices/${id}/finance`, { inFinance }], billed = async () => (await see(`overview?companyId=${A}`)).billing.billed;
+  const state = async (id) => (await ok(admin, 'GET', `/companies/${A}/invoices?limit=500`)).invoices.find((i) => i.invoiceId === id)?.finance, listed = async (id) => (await see(`invoices?companyId=${A}`)).some((i) => i.invoiceId === id);
+  const start = await billed(), id = await make();
+  assert.deepEqual([await listed(id), await state(id)], [false, 'NO']);
   await no(400, /not assigned to Finance/, admin, 'POST', `${co(A)}/invoices/${id}/import`, {});
-  assert.equal((await call(...put(sagar, true))).status, 403);
-  await ok(...put(admin, true));
-  assert.deepEqual([await hub(), await crm(admin), await billed()], [true, 'YES', start]);
-  await ok(admin, 'POST', `${co(A)}/invoices/${id}/import`, {});
-  assert.deepEqual([await crm(admin), await billed()], ['ADDED', start + 1180]);
-  await no(409, /already in the Finance Hub/, ...put(admin, false));
-  await ok(admin, 'POST', `${co(A)}/invoices/${id}/remove`, { reason: 'Test' });
-  await ok(...put(admin, false));
-  assert.deepEqual([await hub(), await billed()], [false, start]);
+  assert.equal((await call(...put(id, true, sagar))).status, 403);
+  assert.deepEqual(await ok(...put(id, true)), { finance: 'ADDED' });
+  assert.deepEqual(await ok(...put(id, true)), { finance: 'ADDED' });
+  assert.deepEqual([await listed(id), await state(id), await billed()], [true, 'ADDED', start + 1180]);
+  const { receiptId } = await ok(admin, 'POST', `${co(A)}/invoices/${id}/receipts`, { bankAccountId: bank, date: '2026-06-09', bankAmount: 100 });
+  await no(409, /Reverse the payments/, ...put(id, false));
+  await ok(admin, 'POST', `${co(A)}/receipts/${receiptId}/reverse`, { reason: 'Test', date: '2026-06-09' });
+  assert.deepEqual(await ok(...put(id, false)), { finance: 'NO' });
+  assert.deepEqual([await listed(id), await billed()], [false, start]);
+  // a draft waits until it is sent, and an edit after that changes nothing in the hub
+  const d = await make({ status: 'DRAFT' });
+  assert.deepEqual([await ok(...put(d, true)), await billed()], [{ finance: 'YES' }, start]);
+  await ok(admin, 'POST', `/companies/${A}/invoices/${d}/send`, {});
+  assert.deepEqual([await state(d), await billed()], ['ADDED', start + 1180]);
+  await ok(admin, 'PUT', `/companies/${A}/invoices/${d}`, { items: [{ description: 'x', quantity: 1, unitPrice: 5, gstPercent: 18 }] });
+  assert.equal(await billed(), start + 1180);
+  await ok(...put(d, false));
+  // an unassigned one is never added by the CRM's own buttons
+  const u = await make();
+  await ok(admin, 'PUT', `/companies/${A}/invoices/${u}/mark-paid`, { paidAmount: 1180 });
+  assert.deepEqual([await state(u), await billed()], ['NO', start]);
+  const old = await make({ status: 'PAID', invoiceDate: new Date('2026-01-01') });
+  await no(409, /before the accounts start/, ...put(old, true));
+  const dead = await make({ status: 'CANCELLED' });
+  await no(409, /cancelled/, ...put(dead, true));
+  assert.deepEqual([await state(old), await state(dead)], ['NO', 'NO']);
 });
 
 test('CSV text cannot start a formula', async () => {

@@ -65,6 +65,9 @@ async function postInvoiceTx(tx, companyId, invoiceId, userId) {
   const { inv, taxable, gst, total } = await loadInvoice(tx, companyId, invoiceId);
   if (['DRAFT', 'CANCELLED'].includes(inv.status)) throw new FinanceError('Draft and cancelled invoices are not posted.');
   if (!inv.inFinance) throw new FinanceError('This invoice is not assigned to Finance. Assign it on the CRM Invoices page first.');
+  // Money settled before the start date is outside these accounts; an unpaid older bill is still owed
+  const start = (await tx.finSettings.findUnique({ where: { companyId }, select: { startDate: true } }))?.startDate;
+  if (start && inv.status === 'PAID' && day(iso(inv.invoiceDate)) < start) throw new FinanceError(`This invoice was paid and is dated before the accounts start on ${iso(start)}, so it is not counted in Finance.`);
   if (total <= 0 || total !== paise(inv.grandTotal)) throw new FinanceError('Invoice total does not equal taxable amount plus GST.');
   if ((await standing(tx, 'INVOICE', invoiceId)).length) throw new FinanceError('This invoice is already posted.', 'DUPLICATE');
   const co = await tx.company.findUnique({ where: { companyId }, select: { gst: true } }), copy = { gstType: gstTypeOf({ ...inv, finDetail: null }, co.gst), bill: billOf(inv) };

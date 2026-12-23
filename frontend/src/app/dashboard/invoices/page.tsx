@@ -582,15 +582,16 @@ export default function InvoicesPage() {
     finally { loadingMoreRef.current = false; setLoadingMore(false); }
   };
 
-  // Only invoices assigned here can be used in the Finance Hub
+  // Assigning puts the invoice's bill into the Finance Hub accounts; pressing again takes it out
   const [finBusy, setFinBusy] = useState('');
   const toggleFinance = async (inv: any) => {
-    const on = inv.finance !== 'YES';
+    const on = inv.finance === 'NO';
+    if (inv.finance === 'ADDED' && !window.confirm(`Take ${inv.invoiceNumber} out of the Finance Hub accounts?`)) return;
     setFinBusy(inv.invoiceId);
     try {
-      await invoiceApi.finance(inv._companyId || cid, inv.invoiceId, on);
-      setAllInvoices(prev => prev.map(i => i.invoiceId === inv.invoiceId ? { ...i, finance: on ? 'YES' : 'NO' } : i));
-      toast(on ? `${inv.invoiceNumber} assigned to Finance.` : `${inv.invoiceNumber} removed from Finance.`);
+      const { finance } = await invoiceApi.finance(inv._companyId || cid, inv.invoiceId, on);
+      setAllInvoices(prev => prev.map(i => i.invoiceId === inv.invoiceId ? { ...i, finance } : i));
+      toast(finance === 'ADDED' ? `${inv.invoiceNumber} is now counted in Finance.` : finance === 'YES' ? `${inv.invoiceNumber} is a draft. Finance will count it once it is sent.` : `${inv.invoiceNumber} removed from Finance.`);
     } catch (e: any) { toast(e.message, 'err'); }
     finally { setFinBusy(''); }
   };
@@ -1097,14 +1098,11 @@ export default function InvoicesPage() {
                                   Assign{inv.assignedUserIds?.length ? ` (${inv.assignedUserIds.length})` : ''}
                                 </button>
                               )}
-                              {inv.finance === 'ADDED' ? (
-                                <span title="Already in the Finance Hub accounts" className="act-btn"
-                                  style={{ background: 'var(--success-soft)', color: 'var(--success-ink)', cursor: 'default' }}>In Finance</span>
-                              ) : inv.finance && inv.status !== 'CANCELLED' && (
-                                <button onClick={() => toggleFinance(inv)} disabled={finBusy === inv.invoiceId} aria-pressed={inv.finance === 'YES'}
-                                  title={inv.finance === 'YES' ? 'Assigned to Finance. Click to remove.' : 'Show this invoice in the Finance Hub'} className="act-btn"
-                                  style={inv.finance === 'YES' ? { background: 'var(--warning-soft)', color: 'var(--warning-ink)' } : { background: 'var(--surface-2)', color: 'var(--text-2)' }}>
-                                  {inv.finance === 'YES' ? '✓ Finance' : 'Finance'}
+                              {inv.finance && (inv.finance !== 'NO' || inv.status !== 'CANCELLED') && (
+                                <button onClick={() => toggleFinance(inv)} disabled={finBusy === inv.invoiceId} aria-pressed={inv.finance !== 'NO'}
+                                  title={inv.finance === 'ADDED' ? 'Counted in the Finance Hub. Click to take it out.' : inv.finance === 'YES' ? 'Assigned. Finance counts it once it is sent. Click to undo.' : 'Count this invoice in the Finance Hub'} className="act-btn"
+                                  style={inv.finance === 'ADDED' ? { background: 'var(--success-soft)', color: 'var(--success-ink)' } : inv.finance === 'YES' ? { background: 'var(--warning-soft)', color: 'var(--warning-ink)' } : { background: 'var(--surface-2)', color: 'var(--text-2)' }}>
+                                  {inv.finance === 'ADDED' ? '✓ In Finance' : inv.finance === 'YES' ? '✓ Finance, draft' : 'Finance'}
                                 </button>
                               )}
                               {!['PAID','CANCELLED'].includes(inv.status) && (

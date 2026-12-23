@@ -85,7 +85,7 @@ exports.me = handle(async (req) => {
 
 // ── Invoices and payments ────────────────────────────────────
 exports.importInvoice = handle(async (req, c, u) => { await R.importInvoice(c, req.params.id, req.body, u); });
-exports.removeInvoice = handle(async (req, c, u) => { await P.reverseInvoice(c, req.params.id, { reason: req.body.reason }, u); });
+exports.removeInvoice = handle(async (req, c, u) => { await P.reverseInvoice(c, req.params.id, { reason: req.body.reason }, u); await prisma.invoice.update({ where: { invoiceId: req.params.id }, data: { inFinance: false } }); });
 exports.recordReceipt = handle(async (req, c, u) => ({ receiptId: (await P.recordReceipt(c, req.params.id, req.body, u)).receiptId }));
 exports.reverseReceipt = handle(async (req, c, u) => { await P.reverseReceipt(c, req.params.id, { date: req.body.date || H.today(), reason: req.body.reason }, u); });
 exports.updateTds = handle((req, c, u) => withCompany(c, async (tx) => {
