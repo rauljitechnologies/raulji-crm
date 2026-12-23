@@ -27,6 +27,7 @@ fi
 SQL -f prisma/migrations/add_finance_hub_company_account.sql
 [ -n "${BASE_SQL:-}" ] && grep -q 'fin_expenses' "$BASE_SQL" || SQL -f prisma/migrations/separate_finance_hub.sql
 [ -n "${BASE_SQL:-}" ] && grep -q 'fin_share_rules_company_id_effective_from_idx' "$BASE_SQL" || SQL -f prisma/migrations/add_finance_member_contact.sql
+[ -n "${BASE_SQL:-}" ] && sed -n '/CREATE TABLE public.fin_entries/,/);/p' "$BASE_SQL" | grep -q gst_amount || SQL -f prisma/migrations/add_finance_entry_gst.sql
 # Each test file gets its own copy of the database, so they can run side by side
 FILES=(tests/finance/*.test.js); PIDS=(); STATUS=0
 for i in "${!FILES[@]}"; do psql "${DATABASE_URL%/*}/template1" -q -c "CREATE DATABASE t$i TEMPLATE postgres"; done

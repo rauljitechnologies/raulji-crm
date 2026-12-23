@@ -186,10 +186,10 @@ async function reverseExpense(companyId, expenseId, { date, reason }, userId) {
 }
 
 // ── Custom entries ───────────────────────────────────────────
-function entryLines(treatment, up, p, { bankAccountId, memberId }) {
+function entryLines(treatment, up, p, { bankAccountId, memberId }, gst = 0) {
   const s = up ? p : -p, bank = { bankAccountId }, who = { memberId };
   switch (treatment) {
-    case 'INCOME':  return bankAccountId ? [dr('BANK', p, bank), cr('INCOME', p)] : [dr('RECEIVABLE', p), cr('INCOME_PENDING', p)];
+    case 'INCOME':  return [bankAccountId ? dr('BANK', p + gst, bank) : dr('RECEIVABLE', p + gst), cr(bankAccountId ? 'INCOME' : 'INCOME_PENDING', p), cr('GST_OUTPUT', gst)];
     case 'EXPENSE': return memberId ? [dr('EXPENSE', p), cr('MEMBER_REIMBURSEMENT', p, who)] : bankAccountId ? [dr('EXPENSE', p), cr('BANK', p, bank)] : [dr('EXPENSE_PENDING', p), cr('PAYABLE', p)];
     case 'GST':     return [dr('ADJUSTMENT', s), cr('GST_OUTPUT', s)];                 // INCREASE = more GST to pay
     case 'TDS':     return [dr('TDS_RECEIVABLE', s), cr('ADJUSTMENT', s)];             // INCREASE = more credit
@@ -206,19 +206,21 @@ async function createEntry(companyId, b, userId) {
   const base = hasPercent ? positive(b.baseAmount, 'Base amount') : null;
   if (hasPercent && !(Number(b.percent) > 0 && Number(b.percent) <= 100)) throw new FinanceError('Percentage must be between 0 and 100.');
   const p = hasPercent ? Math.round(base * Number(b.percent) / 100) : positive(b.amount, 'Amount');
+  const gst = nonNegative(b.gstAmount, 'GST');
+  if (gst && treatment !== 'INCOME') throw new FinanceError('GST can only be added to income.');
   if (treatment === 'OWED') need(b.memberId, 'Choose the member.');
   if (treatment === 'CAPITAL') need(b.bankAccountId, 'Choose the bank account.');
   if (treatment === 'EXPENSE' && b.memberId && b.bankAccountId) throw new FinanceError('Choose either a member or a bank account, not both.');
-  const lines = entryLines(treatment, direction === 'INCREASE', p, b), date = day(b.date);
+  const lines = entryLines(treatment, direction === 'INCREASE', p, b, gst), date = day(b.date);
   const pending = ['INCOME', 'EXPENSE'].includes(treatment) && !b.bankAccountId && !(treatment === 'EXPENSE' && b.memberId);
   return withCompany(companyId, async (tx) => {
     if (b.memberId) await member(tx, b.memberId);
     const e = await tx.finEntry.create({ data: {
-      companyId, name, type: text(b.type) || 'Other', category: text(b.category), treatment, direction, baseAmount: base === null ? null : rupees(base), percent: hasPercent ? Number(b.percent) : null, amount: rupees(p), date,
+      companyId, name, type: text(b.type) || 'Other', category: text(b.category), treatment, direction, baseAmount: base === null ? null : rupees(base), percent: hasPercent ? Number(b.percent) : null, amount: rupees(p), gstAmount: rupees(gst), date,
       status: pending ? 'PENDING' : 'PAID', bankAccountId: b.bankAccountId || null, memberId: b.memberId || null, description: text(b.description), customValues: b.customValues || {}, createdByUserId: userId || null,
     } });
     await post(tx, { companyId, date, kind: 'ENTRY', sourceType: 'ENTRY', sourceId: e.entryId, memo: name, userId, lines });
-    await audit(tx, { companyId, userId, action: 'CREATE', entity: 'ENTRY', entityId: e.entryId, after: { name, treatment, direction, amount: rupees(p) }, reason: text(b.description) });
+    await audit(tx, { companyId, userId, action: 'CREATE', entity: 'ENTRY', entityId: e.entryId, after: { name, treatment, direction, amount: rupees(p), gst: rupees(gst) }, reason: text(b.description) });
     return e;
   });
 }
@@ -226,9 +228,9 @@ async function createEntry(companyId, b, userId) {
 async function settleEntry(companyId, entryId, { bankAccountId, date }, userId) {
   return withCompany(companyId, async (tx) => {
     const e = need(await tx.finEntry.findFirst({ where: { entryId, companyId, status: 'PENDING' } }), 'No pending entry found.');
-    const p = paise(e.amount), bank = { bankAccountId: need(bankAccountId, 'Choose the bank account.') };
+    const p = paise(e.amount), all = p + paise(e.gstAmount), bank = { bankAccountId: need(bankAccountId, 'Choose the bank account.') };
     await post(tx, { companyId, date, kind: 'ENTRY_PAYMENT', sourceType: 'ENTRY', sourceId: entryId, memo: e.name, userId, lines: e.treatment === 'INCOME'
-      ? [dr('BANK', p, bank), cr('RECEIVABLE', p), dr('INCOME_PENDING', p), cr('INCOME', p)]
+      ? [dr('BANK', all, bank), cr('RECEIVABLE', all), dr('INCOME_PENDING', p), cr('INCOME', p)]
       : [dr('PAYABLE', p), cr('BANK', p, bank), dr('EXPENSE', p), cr('EXPENSE_PENDING', p)] });
     await tx.finEntry.update({ where: { entryId }, data: { status: 'PAID', bankAccountId } });
     await audit(tx, { companyId, userId, action: 'PAY', entity: 'ENTRY', entityId: entryId });

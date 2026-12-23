@@ -249,6 +249,25 @@ test('add member: contact, share out of the company part, same-day changes', asy
   assert.deepEqual([(await find(boss)).name, (await find(boss)).phone, (await find(boss)).email], ['Asha P', null, 'a@b.co']);
 });
 
+test('income without an invoice: GST is apart from profit and can be reversed', async () => {
+  const crm = await prisma.invoice.count(), read = async () => { const o = await see(`overview?companyId=${B}`); return [o.total.now.bank, o.total.now.gstDue, o.total.period.income, o.billing.taxable, o.billing.gst, o.billing.billed, o.billing.received, o.billing.gstCollected]; };
+  const before = await read(), b = { name: 'Walk-in', type: 'Without invoice', treatment: 'INCOME', amount: 1000.5, gstAmount: 180.09, date: '2026-08-05', bankAccountId: bankB };
+  await no(400, /GST can only/, boss, 'POST', `${co(B)}/entries`, { ...b, treatment: 'EXPENSE' });
+  await no(400, /./, boss, 'POST', `${co(B)}/entries`, { ...b, gstAmount: -1 });
+  const { entryId } = await ok(boss, 'POST', `${co(B)}/entries`, b);
+  const add = [1180.59, 180.09, 1000.5, 1000.5, 180.09, 1180.59, 1180.59, 180.09];
+  assert.deepEqual((await read()).map((x, i) => Math.round((x - before[i]) * 100) / 100), add);
+  const e = (await see(`entries?companyId=${B}`)).find((x) => x.entryId === entryId);
+  assert.deepEqual([e.amount, e.gst, e.total], [1000.5, 180.09, 1180.59]);
+  await ok(boss, 'POST', `${co(B)}/entries/${entryId}/reverse`, { reason: 'Typed twice', date: '2026-08-05' });
+  assert.deepEqual(await read(), before);
+  const later = await ok(boss, 'POST', `${co(B)}/entries`, { ...b, bankAccountId: undefined });
+  await ok(boss, 'POST', `${co(B)}/entries/${later.entryId}/settle`, { bankAccountId: bankB, date: '2026-08-06' });
+  assert.equal(Math.round(((await read())[0] - before[0]) * 100), 118059);
+  await ok(boss, 'POST', `${co(B)}/entries/${later.entryId}/reverse`, { reason: 'Test', date: '2026-08-06' });
+  assert.equal(await prisma.invoice.count(), crm);
+});
+
 test('CSV text cannot start a formula', async () => {
   await ok(boss, 'POST', `${co(B)}/invoices/${await crmInvoice(boss, B, { clientName: '=HYPERLINK("x")', amount: 100, gstPercent: 0, invoiceDate: '2026-07-01', dueDate: '2026-07-31' })}/import`, {});
   const csv = (await call(boss, 'GET', `/finance-hub/reports/client-billing?${Q}&format=csv`)).file.toString('utf8');

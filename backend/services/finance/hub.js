@@ -124,8 +124,11 @@ async function expenses(cos, r, { category, memberId } = {}) {
 async function entries(cos, r) {
   const co = Object.fromEntries(cos.map((c) => [c.companyId, c.name]));
   return (await prisma.finEntry.findMany({ where: { companyId: { in: ids(cos) }, ...(r && { date: { gte: day(r.from), lte: day(r.to) } }) }, orderBy: [{ date: 'desc' }, { createdAt: 'desc' }], include: { member: true, bankAccount: true } }))
-    .map((e) => ({ entryId: e.entryId, companyId: e.companyId, company: co[e.companyId], name: e.name, type: e.type, category: e.category, treatment: e.treatment, direction: e.direction, amount: num(e.amount), percent: e.percent === null ? null : num(e.percent), date: iso(e.date), status: e.status, member: e.member?.name || null, account: e.bankAccount?.name || null, description: e.description, customValues: e.customValues }));
+    .map((e) => ({ entryId: e.entryId, companyId: e.companyId, company: co[e.companyId], name: e.name, type: e.type, category: e.category, treatment: e.treatment, direction: e.direction, amount: num(e.amount), gst: num(e.gstAmount), total: sum([e.amount, e.gstAmount], num), percent: e.percent === null ? null : num(e.percent), date: iso(e.date), status: e.status, member: e.member?.name || null, account: e.bankAccount?.name || null, description: e.description, customValues: e.customValues }));
 }
+
+// Income entered on the invoices page without an invoice number
+const DIRECT = 'Without invoice';
 
 // Everything each member earned, took out and is still owed
 async function members(cos, pos, memberId) {
@@ -161,9 +164,11 @@ async function withdrawals(cos, { memberId, r } = {}) {
 async function overview(user, q) {
   const cos = await companiesFor(user, q.companyId), r = range(q);
   if (!cos.length) return { range: r, companies: [], total: null, months: [], attention: [], recent: [], members: [], company: {} };
-  const [pos, months, inv, exp, asks, recent] = await Promise.all([positions(cos, r), byMonth(ids(cos), r), invoices(cos), expenses(cos), withdrawals(cos),
+  const [pos, months, inv, exp, asks, entered, recent] = await Promise.all([positions(cos, r), byMonth(ids(cos), r), invoices(cos), expenses(cos), withdrawals(cos), entries(cos, r),
     prisma.finJournal.findMany({ where: { companyId: { in: ids(cos) }, lines: { some: { account: 'BANK' } } }, orderBy: [{ date: 'desc' }, { createdAt: 'desc' }], take: 8, include: { lines: { where: { account: 'BANK' }, include: { bankAccount: { select: { name: true } } } } } })]);
   const people = await members(cos, pos), posted = inv.filter((i) => i.posted), name = Object.fromEntries(cos.map((c) => [c.companyId, c.name]));
+  const direct = entered.filter((e) => e.type === DIRECT && e.treatment === 'INCOME' && e.status === 'PAID'), extra = (k) => sum(direct, (e) => e[k]);
+  const bills = posted.filter((i) => inRange(i.date, r)), plus = (a, b) => (paise(a) + paise(b)) / 100;
   const receipts = posted.flatMap((i) => i.receipts.filter((x) => x.status === 'POSTED' && inRange(x.date, r)));
   const attention = [
     ...posted.filter((i) => i.outstanding > 0).map((i) => ({ kind: i.status === 'OVERDUE' ? 'OVERDUE' : 'RECEIVABLE', label: `${i.number}, ${i.client}`, due: i.dueDate, amount: i.outstanding })),
@@ -173,7 +178,7 @@ async function overview(user, q) {
   ].sort((a, b) => (a.kind === 'OVERDUE' ? 0 : 1) - (b.kind === 'OVERDUE' ? 0 : 1) || String(a.due || '9').localeCompare(String(b.due || '9')));
   return {
     range: r, companies: cos.map((c) => ({ ...c, ...pos.find((p) => p.companyId === c.companyId) })), total: { now: addUp(pos.map((p) => p.now)), period: addUp(pos.map((p) => p.period)) }, months,
-    billing: { taxable: sum(posted.filter((i) => inRange(i.date, r)), (i) => i.taxable), gst: sum(posted.filter((i) => inRange(i.date, r)), (i) => i.gst), billed: sum(posted.filter((i) => inRange(i.date, r)), (i) => i.total), received: sum(receipts, (x) => x.bankAmount), deductions: sum(receipts, (x) => (paise(x.charges) + paise(x.discount) + paise(x.other)) / 100), gstCollected: sum(receipts, (x) => (paise(x.settled) - paise(x.taxablePart)) / 100) },
+    billing: { taxable: plus(sum(bills, (i) => i.taxable), extra('amount')), gst: plus(sum(bills, (i) => i.gst), extra('gst')), billed: plus(sum(bills, (i) => i.total), extra('total')), received: plus(sum(receipts, (x) => x.bankAmount), extra('total')), deductions: sum(receipts, (x) => (paise(x.charges) + paise(x.discount) + paise(x.other)) / 100), gstCollected: plus(sum(receipts, (x) => (paise(x.settled) - paise(x.taxablePart)) / 100), extra('gst')) },
     tds: { deducted: sum(receipts, (x) => x.tds), verified: sum(receipts.filter((x) => x.tdsStatus === 'VERIFIED'), (x) => x.tds), pending: sum(receipts.filter((x) => x.tds && x.tdsStatus === 'PENDING'), (x) => x.tds) },
     ...people, attention: attention.slice(0, 12),
     pendingWithdrawals: sum(asks.filter((w) => ['REQUESTED', 'APPROVED'].includes(w.status)), (w) => w.amount),
