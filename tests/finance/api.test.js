@@ -380,7 +380,7 @@ test('the real bank balance can be entered, and later entries move on from it', 
   assert.deepEqual([c.now.cashProfit, c.now.gstDue, c.now.distributable], [start.now.cashProfit, start.now.gstDue, start.now.distributable]);
   assert.equal(c.now.free, Math.round((start.now.free + 90000.5 - start.now.bank) * 100) / 100);
   const { withdrawalId } = await ok(boss, 'POST', `${co(B)}/drawings`, { memberId: sm, bankAccountId: bankB, amount: 500, date: '2026-08-10', comment: 'Taken' });
-  assert.equal((await read()).now.bank, 89500.5);
+  c = await read(); assert.equal(c.now.bank, 89500.5); assert.equal(Math.round(Object.values(c.cash).reduce((a, x) => a + x, 0) * 100) / 100, 89500.5); assert.equal(c.cash.WITHDRAWAL, -500);
   // entering it again replaces the first one instead of adding to it
   await ok(...set(100)); assert.equal((await read()).now.bank, 100);
   await ok(...set(0)); assert.equal((await read()).now.bank, 0);

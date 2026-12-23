@@ -175,6 +175,10 @@ async function overview(user, q) {
   if (!cos.length) return { range: r, companies: [], total: null, months: [], attention: [], recent: [], members: [], company: {} };
   const [pos, months, inv, exp, asks, entered, recent] = await Promise.all([positions(cos, r), byMonth(ids(cos), r), invoices(cos), expenses(cos), withdrawals(cos), entries(cos, r),
     prisma.finJournal.findMany({ where: { companyId: { in: ids(cos) }, lines: { some: { account: 'BANK' } } }, orderBy: [{ date: 'desc' }, { createdAt: 'desc' }], take: 8, include: { lines: { where: { account: 'BANK' }, include: { bankAccount: { select: { name: true } } } } } })]);
+  // How each company's bank figure came about, by kind of entry
+  const moves = await prisma.$queryRaw`
+    SELECT j.company_id AS "companyId", CASE WHEN j.kind IN ('RECEIPT', 'WITHDRAWAL', 'OPENING', 'GST_PAYMENT') THEN j.kind WHEN j.kind IN ('EXPENSE', 'EXPENSE_PAYMENT') THEN 'EXPENSE' ELSE 'OTHER' END AS kind, sum(l.debit - l.credit)::text AS net
+    FROM fin_journal_lines l JOIN fin_journals j USING (journal_id) WHERE l.account = 'BANK' AND j.company_id IN (${Prisma.join(ids(cos))}) AND j.date <= ${day(r.to)}::date GROUP BY 1, 2`;
   const typed = await prisma.finAudit.findMany({ where: { companyId: { in: ids(cos) }, entity: 'BANK_BALANCE' }, orderBy: { createdAt: 'desc' }, select: { companyId: true, after: true } });
   const people = await members(cos, pos), posted = inv.filter((i) => i.posted), name = Object.fromEntries(cos.map((c) => [c.companyId, c.name]));
   const direct = entered.filter((e) => e.type === DIRECT && e.treatment === 'INCOME' && e.status === 'PAID'), extra = (k) => sum(direct, (e) => e[k]);
@@ -188,7 +192,7 @@ async function overview(user, q) {
   ].sort((a, b) => (a.kind === 'OVERDUE' ? 0 : 1) - (b.kind === 'OVERDUE' ? 0 : 1) || String(a.due || '9').localeCompare(String(b.due || '9')));
   const received = plus(sum(receipts, (x) => x.bankAmount), extra('received')), gstIn = plus(sum(receipts, (x) => (paise(x.settled) - paise(x.taxablePart)) / 100), extra('gst'));
   return {
-    range: r, companies: cos.map((c) => ({ ...c, ...pos.find((p) => p.companyId === c.companyId), balanceSetOn: typed.find((t) => t.companyId === c.companyId)?.after.date || null })), total: { now: addUp(pos.map((p) => p.now)), period: addUp(pos.map((p) => p.period)) }, months,
+    range: r, companies: cos.map((c) => ({ ...c, ...pos.find((p) => p.companyId === c.companyId), cash: Object.fromEntries(moves.filter((m) => m.companyId === c.companyId).map((m) => [m.kind, num(m.net)])), balanceSetOn: typed.find((t) => t.companyId === c.companyId)?.after.date || null })), total: { now: addUp(pos.map((p) => p.now)), period: addUp(pos.map((p) => p.period)) }, months,
     billing: { taxable: plus(sum(bills, (i) => i.taxable), extra('amount')), gst: plus(sum(bills, (i) => i.gst), extra('gst')), billed: plus(sum(bills, (i) => i.total), extra('total')), received, deductions: sum(receipts, (x) => (paise(x.charges) + paise(x.discount) + paise(x.other)) / 100), gstCollected: gstIn, net: plus(received, -gstIn) },
     tds: { deducted: plus(sum(receipts, (x) => x.tds), extra('tds')), verified: sum(receipts.filter((x) => x.tdsStatus === 'VERIFIED'), (x) => x.tds), pending: plus(sum(receipts.filter((x) => x.tds && x.tdsStatus === 'PENDING'), (x) => x.tds), extra('tds')) },
     ...people, attention: attention.slice(0, 12),

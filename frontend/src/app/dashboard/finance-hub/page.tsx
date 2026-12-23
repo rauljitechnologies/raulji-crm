@@ -20,7 +20,7 @@ export default function Overview() {
   return (
     <Page title="Finance overview" sub={`${date(h.range.from, true)} to ${date(h.range.to, true)}`} load={load}>
       {!!totals.length && <>
-        <Cash companies={d.companies} to={h.range.to} after={after} />
+        <Cash companies={d.companies} invoices={bills.data || []} to={h.range.to} after={after} />
         <div className="fh-kpis" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))' }}>{totals.map(([l, v, s]) => <div key={l} className="fh-card fh-kpi"><span>{l}</span><b>{money(v)}</b><small>{s}</small></div>)}</div>
         <Card>
           <span className="fh-sub" style={{ fontWeight: 600 }}>Net Total</span>
