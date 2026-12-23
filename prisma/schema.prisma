@@ -51,6 +51,22 @@ model Company {
   employees       Employee[]
   payslips        Payslip[]
 
+  // Finance Hub
+  finSettings      FinSettings?
+  finBankAccounts  FinBankAccount[]
+  finShareRules    FinShareRule[]
+  finCategories    FinCategory[]
+  finCustomFields  FinCustomField[]
+  finJournals      FinJournal[]
+  finReceipts      FinReceipt[]
+  finExpenses      FinExpenseDetail[]
+  finEntries       FinEntry[]
+  finGstPeriods    FinGstPeriod[]
+  finDistributions FinDistribution[]
+  finWithdrawals   FinWithdrawal[]
+  finAttachments   FinAttachment[]
+  finInvoices      FinInvoiceDetail[]
+
   @@map("companies")
 }
 
@@ -80,6 +96,7 @@ model User {
   createdExpenses  Expense[]      @relation("CreatedExpenses")
   createdInvestments Investment[] @relation("CreatedInvestments")
   createdPayslips  Payslip[]      @relation("CreatedPayslips")
+  finMember          FinMember?
 
   @@map("users")
 }
@@ -275,6 +292,8 @@ model Invoice {
   company          Company   @relation(fields: [companyId], references: [companyId])
   lead             Lead?     @relation(fields: [leadId], references: [leadId])
   createdByUser    User?     @relation("CreatedInvoices", fields: [createdByUserId], references: [userId])
+  finReceipts     FinReceipt[]
+  finDetail        FinInvoiceDetail?
 
   @@map("invoices")
 }
@@ -681,6 +700,7 @@ model Expense {
   updatedAt   DateTime @updatedAt @map("updated_at")
   company     Company  @relation(fields: [companyId], references: [companyId])
   bankTxn     BankTransaction? @relation("ExpenseTxn")
+  finDetail       FinExpenseDetail?
 
   @@index([companyId, date])
   @@map("expenses")
@@ -715,6 +735,7 @@ model BankStatement {
   rowCount     Int               @default(0) @map("row_count")
   company      Company           @relation(fields: [companyId], references: [companyId])
   transactions BankTransaction[]
+  finLink      FinStatementLink?
 
   @@index([companyId])
   @@map("bank_statements")
@@ -735,6 +756,7 @@ model BankTransaction {
   createdAt   DateTime      @default(now()) @map("created_at")
   statement   BankStatement @relation(fields: [statementId], references: [statementId], onDelete: Cascade)
   expense     Expense?      @relation("ExpenseTxn", fields: [expenseId], references: [expenseId])
+  finMatch    FinBankMatch?
 
   @@index([statementId])
   @@map("bank_transactions")
@@ -851,4 +873,372 @@ model Payslip {
   @@unique([employeeId, year, month])
   @@index([companyId, year, month])
   @@map("payslips")
+}
+
+// ══════════════════════════════════════════════════════════════
+// Finance Hub
+// The journal is the only source of truth for balances: every screen and report
+// sums fin_journal_lines. Database triggers (see add_finance_hub.sql) keep each
+// journal balanced and stop posted rows from being changed or deleted, so a
+// mistake is always corrected with a reversal.
+// ══════════════════════════════════════════════════════════════
+
+model FinSettings {
+  companyId      String   @id @map("company_id")
+  startDate      DateTime? @map("start_date") @db.Date // accounts are kept in the hub from this day; null = not set up yet
+  basis          String   @default("CASH") // CASH / ACCRUAL (reporting default)
+  minReserve     Decimal  @default(40000) @map("min_reserve") @db.Decimal(14, 2)
+  reservePolicy  String   @default("APPROVAL") @map("reserve_policy") // WARN / APPROVAL / BLOCK
+  gstRates       Json     @default("[0,5,12,18,28,40]") @map("gst_rates")
+  tdsSections    Json     @default("[]") @map("tds_sections") // [{ name, rate }]
+  paymentMethods Json     @default("[\"BANK\",\"UPI\",\"CASH\"]") @map("payment_methods")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+  company        Company  @relation(fields: [companyId], references: [companyId])
+
+  @@map("fin_settings")
+}
+
+model FinBankAccount {
+  bankAccountId String             @id @default(cuid()) @map("bank_account_id")
+  companyId     String             @map("company_id")
+  name          String
+  bankName      String?            @map("bank_name")
+  last4         String?
+  isActive      Boolean            @default(true) @map("is_active")
+  createdAt     DateTime           @default(now()) @map("created_at")
+  company       Company            @relation(fields: [companyId], references: [companyId])
+  lines         FinJournalLine[]
+  receipts      FinReceipt[]
+  expenses      FinExpenseDetail[]
+  entries       FinEntry[]
+  withdrawals   FinWithdrawal[]
+  statements    FinStatementLink[]
+
+  @@unique([companyId, name])
+  @@map("fin_bank_accounts")
+}
+
+// A person who shares profit. userId links their CRM login, if they have one.
+model FinMember {
+  memberId    String                @id @default(cuid()) @map("member_id")
+  name        String                @unique
+  userId      String?               @unique @map("user_id")
+  isActive    Boolean               @default(true) @map("is_active")
+  createdAt   DateTime              @default(now()) @map("created_at")
+  user        User?                 @relation(fields: [userId], references: [userId])
+  shareLines  FinShareLine[]
+  lines       FinJournalLine[]
+  expenses    FinExpenseDetail[]
+  entries     FinEntry[]
+  distLines   FinDistributionLine[]
+  withdrawals FinWithdrawal[]
+
+  @@map("fin_members")
+}
+
+model FinShareRule {
+  ruleId          String         @id @default(cuid()) @map("rule_id")
+  companyId       String         @map("company_id")
+  effectiveFrom   DateTime       @map("effective_from") @db.Date
+  createdByUserId String?        @map("created_by_user_id")
+  createdAt       DateTime       @default(now()) @map("created_at")
+  company         Company        @relation(fields: [companyId], references: [companyId])
+  lines           FinShareLine[]
+
+  @@unique([companyId, effectiveFrom])
+  @@map("fin_share_rules")
+}
+
+// memberId null = the company's own share
+model FinShareLine {
+  lineId   String       @id @default(cuid()) @map("line_id")
+  ruleId   String       @map("rule_id")
+  memberId String?      @map("member_id")
+  percent  Decimal      @db.Decimal(6, 3)
+  rule     FinShareRule @relation(fields: [ruleId], references: [ruleId])
+  member   FinMember?   @relation(fields: [memberId], references: [memberId])
+
+  @@unique([ruleId, memberId])
+  @@map("fin_share_lines")
+}
+
+model FinCategory {
+  categoryId String  @id @default(cuid()) @map("category_id")
+  companyId  String  @map("company_id")
+  kind       String // INCOME / EXPENSE
+  name       String
+  isActive   Boolean @default(true) @map("is_active")
+  company    Company @relation(fields: [companyId], references: [companyId])
+
+  @@unique([companyId, kind, name])
+  @@map("fin_categories")
+}
+
+model FinCustomField {
+  fieldId   String  @id @default(cuid()) @map("field_id")
+  companyId String  @map("company_id")
+  appliesTo String  @map("applies_to") // INVOICE / EXPENSE / ENTRY
+  label     String
+  type      String  @default("TEXT") // TEXT / NUMBER / DATE / SELECT
+  options   Json    @default("[]")
+  isActive  Boolean @default(true) @map("is_active")
+  company   Company @relation(fields: [companyId], references: [companyId])
+
+  @@unique([companyId, appliesTo, label])
+  @@map("fin_custom_fields")
+}
+
+model FinJournal {
+  journalId       String           @id @default(cuid()) @map("journal_id")
+  companyId       String           @map("company_id")
+  date            DateTime         @db.Date
+  kind            String
+  sourceType      String           @map("source_type")
+  sourceId        String           @map("source_id")
+  memo            String?
+  reversalOfId    String?          @unique @map("reversal_of_id")
+  createdByUserId String?          @map("created_by_user_id")
+  createdAt       DateTime         @default(now()) @map("created_at")
+  company         Company          @relation(fields: [companyId], references: [companyId])
+  reversalOf      FinJournal?      @relation("Reversal", fields: [reversalOfId], references: [journalId])
+  reversedBy      FinJournal?      @relation("Reversal")
+  lines           FinJournalLine[]
+
+  @@index([companyId, date])
+  @@index([sourceType, sourceId])
+  @@map("fin_journals")
+}
+
+model FinJournalLine {
+  lineId        String          @id @default(cuid()) @map("line_id")
+  journalId     String          @map("journal_id")
+  account       String // see backend/services/finance/ledger.js
+  debit         Decimal         @default(0) @db.Decimal(14, 2)
+  credit        Decimal         @default(0) @db.Decimal(14, 2)
+  bankAccountId String?         @map("bank_account_id")
+  memberId      String?         @map("member_id")
+  journal       FinJournal      @relation(fields: [journalId], references: [journalId])
+  bankAccount   FinBankAccount? @relation(fields: [bankAccountId], references: [bankAccountId])
+  member        FinMember?      @relation(fields: [memberId], references: [memberId])
+  bankMatch     FinBankMatch?
+
+  @@index([journalId])
+  @@index([account])
+  @@map("fin_journal_lines")
+}
+
+// One row per payment received against an invoice
+model FinReceipt {
+  receiptId       String         @id @default(cuid()) @map("receipt_id")
+  companyId       String         @map("company_id")
+  invoiceId       String         @map("invoice_id")
+  date            DateTime       @db.Date
+  bankAccountId   String         @map("bank_account_id")
+  method          String         @default("BANK")
+  reference       String?
+  bankAmount      Decimal        @map("bank_amount") @db.Decimal(14, 2)
+  tdsAmount       Decimal        @default(0) @map("tds_amount") @db.Decimal(14, 2)
+  bankCharges     Decimal        @default(0) @map("bank_charges") @db.Decimal(14, 2)
+  discount        Decimal        @default(0) @db.Decimal(14, 2)
+  otherDeductions Decimal        @default(0) @map("other_deductions") @db.Decimal(14, 2)
+  settled         Decimal        @db.Decimal(14, 2) // sum of the five amounts above
+  taxablePart     Decimal        @map("taxable_part") @db.Decimal(14, 2)
+  tdsSection      String?        @map("tds_section")
+  tdsCertificate  String?        @map("tds_certificate")
+  tdsStatus       String?        @map("tds_status") // PENDING / CERTIFICATE / VERIFIED
+  notes           String?
+  status          String         @default("POSTED") // POSTED / REVERSED
+  journalId       String         @unique @map("journal_id")
+  createdByUserId String?        @map("created_by_user_id")
+  createdAt       DateTime       @default(now()) @map("created_at")
+  company         Company        @relation(fields: [companyId], references: [companyId])
+  invoice         Invoice        @relation(fields: [invoiceId], references: [invoiceId])
+  bankAccount     FinBankAccount @relation(fields: [bankAccountId], references: [bankAccountId])
+
+  @@index([invoiceId])
+  @@index([companyId, date])
+  @@map("fin_receipts")
+}
+
+// Finance details for a row in the existing expenses table
+model FinExpenseDetail {
+  expenseId       String          @id @map("expense_id")
+  companyId       String          @map("company_id")
+  vendor          String?
+  vendorInvoiceNo String?         @map("vendor_invoice_no")
+  itcEligible     Boolean         @default(false) @map("itc_eligible")
+  paidByMemberId  String?         @map("paid_by_member_id")
+  bankAccountId   String?         @map("bank_account_id")
+  status          String // PENDING / PAID / REVERSED
+  paidOn          DateTime?       @map("paid_on") @db.Date
+  customValues    Json            @default("{}") @map("custom_values")
+  company         Company         @relation(fields: [companyId], references: [companyId])
+  expense         Expense         @relation(fields: [expenseId], references: [expenseId])
+  paidByMember    FinMember?      @relation(fields: [paidByMemberId], references: [memberId])
+  bankAccount     FinBankAccount? @relation(fields: [bankAccountId], references: [bankAccountId])
+
+  @@index([companyId])
+  @@map("fin_expense_details")
+}
+
+// Custom entry: anything that is not an invoice or a normal expense
+model FinEntry {
+  entryId         String          @id @default(cuid()) @map("entry_id")
+  companyId       String          @map("company_id")
+  name            String
+  type            String
+  category        String?
+  treatment       String // INCOME / EXPENSE / GST / TDS / OWED / CAPITAL
+  direction       String          @default("INCREASE") // INCREASE / DECREASE
+  baseAmount      Decimal?        @map("base_amount") @db.Decimal(14, 2)
+  percent         Decimal?        @db.Decimal(6, 3)
+  amount          Decimal         @db.Decimal(14, 2)
+  date            DateTime        @db.Date
+  status          String          @default("PAID") // PAID / PENDING / REVERSED
+  bankAccountId   String?         @map("bank_account_id")
+  memberId        String?         @map("member_id")
+  description     String?
+  customValues    Json            @default("{}") @map("custom_values")
+  createdByUserId String?         @map("created_by_user_id")
+  createdAt       DateTime        @default(now()) @map("created_at")
+  company         Company         @relation(fields: [companyId], references: [companyId])
+  bankAccount     FinBankAccount? @relation(fields: [bankAccountId], references: [bankAccountId])
+  member          FinMember?      @relation(fields: [memberId], references: [memberId])
+
+  @@index([companyId, date])
+  @@map("fin_entries")
+}
+
+model FinGstPeriod {
+  periodId     String    @id @default(cuid()) @map("period_id")
+  companyId    String    @map("company_id")
+  year         Int
+  month        Int
+  filingStatus String    @default("OPEN") @map("filing_status") // OPEN / FILED
+  filedOn      DateTime? @map("filed_on") @db.Date
+  reference    String?
+  company      Company   @relation(fields: [companyId], references: [companyId])
+
+  @@unique([companyId, year, month])
+  @@map("fin_gst_periods")
+}
+
+model FinDistribution {
+  distributionId  String                @id @default(cuid()) @map("distribution_id")
+  companyId       String                @map("company_id")
+  upTo            DateTime              @map("up_to") @db.Date
+  amount          Decimal               @db.Decimal(14, 2)
+  status          String                @default("FINAL") // FINAL / REVERSED
+  journalId       String                @unique @map("journal_id")
+  createdByUserId String?               @map("created_by_user_id")
+  createdAt       DateTime              @default(now()) @map("created_at")
+  company         Company               @relation(fields: [companyId], references: [companyId])
+  lines           FinDistributionLine[]
+
+  @@index([companyId, upTo])
+  @@map("fin_distributions")
+}
+
+model FinDistributionLine {
+  lineId         String          @id @default(cuid()) @map("line_id")
+  distributionId String          @map("distribution_id")
+  memberId       String?         @map("member_id")
+  percent        Decimal         @db.Decimal(6, 3)
+  amount         Decimal         @db.Decimal(14, 2)
+  distribution   FinDistribution @relation(fields: [distributionId], references: [distributionId])
+  member         FinMember?      @relation(fields: [memberId], references: [memberId])
+
+  @@index([distributionId])
+  @@map("fin_distribution_lines")
+}
+
+model FinWithdrawal {
+  withdrawalId      String         @id @default(cuid()) @map("withdrawal_id")
+  companyId         String         @map("company_id")
+  memberId          String         @map("member_id")
+  bankAccountId     String         @map("bank_account_id")
+  kind              String         @default("PROFIT") // PROFIT / REIMBURSEMENT
+  amount            Decimal        @db.Decimal(14, 2)
+  status            String         @default("REQUESTED") // REQUESTED / APPROVED / PAID / REJECTED / REVERSED
+  overrideReason    String?        @map("override_reason")
+  reference         String?
+  paidOn            DateTime?      @map("paid_on") @db.Date
+  requestedByUserId String?        @map("requested_by_user_id")
+  approvedByUserId  String?        @map("approved_by_user_id")
+  createdAt         DateTime       @default(now()) @map("created_at")
+  company           Company        @relation(fields: [companyId], references: [companyId])
+  member            FinMember      @relation(fields: [memberId], references: [memberId])
+  bankAccount       FinBankAccount @relation(fields: [bankAccountId], references: [bankAccountId])
+
+  @@index([companyId, status])
+  @@map("fin_withdrawals")
+}
+
+model FinAttachment {
+  attachmentId     String   @id @default(cuid()) @map("attachment_id")
+  companyId        String   @map("company_id")
+  entityType       String   @map("entity_type") // RECEIPT / EXPENSE / ENTRY / WITHDRAWAL
+  entityId         String   @map("entity_id")
+  fileName         String   @map("file_name")
+  mimeType         String   @map("mime_type")
+  size             Int
+  data             Bytes
+  uploadedByUserId String?  @map("uploaded_by_user_id")
+  createdAt        DateTime @default(now()) @map("created_at")
+  company          Company  @relation(fields: [companyId], references: [companyId])
+
+  @@index([entityType, entityId])
+  @@map("fin_attachments")
+}
+
+model FinAudit {
+  auditId   String   @id @default(cuid()) @map("audit_id")
+  companyId String?  @map("company_id")
+  userId    String?  @map("user_id")
+  action    String
+  entity    String
+  entityId  String   @map("entity_id")
+  before    Json?
+  after     Json?
+  reason    String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([companyId, createdAt])
+  @@index([entity, entityId])
+  @@map("fin_audit")
+}
+
+// Finance details for a row in the existing invoices table
+model FinInvoiceDetail {
+  invoiceId    String   @id @map("invoice_id")
+  companyId    String   @map("company_id")
+  project      String?
+  gstType      String   @default("CGST_SGST") @map("gst_type") // CGST_SGST / IGST / EXEMPT
+  tdsPercent   Decimal? @map("tds_percent") @db.Decimal(6, 3)
+  customValues Json     @default("{}") @map("custom_values")
+  company      Company  @relation(fields: [companyId], references: [companyId])
+  invoice      Invoice  @relation(fields: [invoiceId], references: [invoiceId])
+
+  @@index([companyId])
+  @@map("fin_invoice_details")
+}
+
+// Which bank account an uploaded statement belongs to
+model FinStatementLink {
+  statementId   String         @id @map("statement_id")
+  bankAccountId String         @map("bank_account_id")
+  statement     BankStatement  @relation(fields: [statementId], references: [statementId], onDelete: Cascade)
+  bankAccount   FinBankAccount @relation(fields: [bankAccountId], references: [bankAccountId])
+
+  @@map("fin_statement_links")
+}
+
+// Bank reconciliation: one statement line to one ledger line
+model FinBankMatch {
+  txnId  String          @id @map("txn_id")
+  lineId String          @unique @map("line_id")
+  txn    BankTransaction @relation(fields: [txnId], references: [txnId], onDelete: Cascade)
+  line   FinJournalLine  @relation(fields: [lineId], references: [lineId])
+
+  @@map("fin_bank_matches")
 }

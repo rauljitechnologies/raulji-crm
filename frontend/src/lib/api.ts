@@ -195,3 +195,15 @@ export const payrollApi = {
   viewUrl:        (cid: string, id: string)            => `${BASE}/companies/${cid}/payslips/${id}/view`,
   pdfUrl:         (cid: string, id: string)            => `${BASE}/companies/${cid}/payslips/${id}/pdf`,
 };
+
+// Finance Hub. Reads take a company filter; writes go to one company.
+const query = (q: any = {}) => new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== null && v !== '') as [string, string][]).toString();
+export const hubApi = {
+  get:  (path: string, q?: any)                        => request<any>(`/finance-hub/${path}?${query(q)}`),
+  send: (path: string, body: any, method = 'POST')     => request<any>(`/finance-hub/${path}`, { method, body: JSON.stringify(body) }),
+  coGet:(cid: string, path: string, q?: any)           => request<any>(`/companies/${cid}/finance-hub/${path}?${query(q)}`),
+  co:   (cid: string, path: string, body: any = {}, method = 'POST') => request<any>(`/companies/${cid}/finance-hub/${path}`, { method, body: JSON.stringify(body) }),
+  reportFile: async (key: string, q: any)              => (await request<Response>(`/finance-hub/reports/${key}?${query(q)}`)).blob(),
+  proofFile:  async (cid: string, id: string)          => (await request<Response>(`/companies/${cid}/finance-hub/attachments/${id}/file`)).blob(),
+  invoicePdf: async (cid: string, id: string)          => (await request<Response>(`/companies/${cid}/invoices/${id}/pdf`)).blob(),
+};

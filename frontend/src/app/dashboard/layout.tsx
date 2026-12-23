@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useState, useCallback, Suspense } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import Sidebar from '@/components/layout/Sidebar';
+import HubSidebar from '@/components/finance-hub/HubSidebar';
 import GoogleAnalytics from '@/components/GoogleAnalytics';
 import { companyApi } from '@/lib/api';
 
@@ -58,13 +59,15 @@ function CookieGuard() {
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  // The Finance Hub sits behind the same login but has its own menu
+  const Menu = usePathname().startsWith('/dashboard/finance-hub') ? HubSidebar : Sidebar;
   const closeSidebar = useCallback(() => setSidebarOpen(false), []);
 
   return (
     <div className="flex h-screen overflow-hidden" style={{ background: 'var(--bg)' }}>
       <CookieGuard />
       <GALoader />
-      <Sidebar mobileOpen={sidebarOpen} onMobileClose={closeSidebar} />
+      <Menu mobileOpen={sidebarOpen} onMobileClose={closeSidebar} />
 
       {/* Mobile hamburger button — fixed over topbar area */}
       <button

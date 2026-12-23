@@ -5,7 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { NAV, NavIcon, getEffectivePerms } from '@/components/layout/nav';
 import { Avatar, UIIcons, useTheme } from '@/components/ui';
-import { companyApi } from '@/lib/api';
+import { companyApi, hubApi } from '@/lib/api';
 
 const COLLAPSED_KEY = 'sidebarCollapsed';
 
@@ -17,6 +17,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }: { mobileO
   const [query, setQuery] = useState('');
   const [collapsed, setCollapsed] = useState(false);
   const [workspace, setWorkspace] = useState<{ name: string; plan?: string } | null>(null);
+  const [member, setMember] = useState(false);
   const { theme, toggle } = useTheme();
 
   useEffect(() => {
@@ -27,6 +28,8 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }: { mobileO
       setCollapsed(localStorage.getItem(COLLAPSED_KEY) === '1');
       const cached = localStorage.getItem('workspaceInfo');
       if (cached) setWorkspace(JSON.parse(cached));
+      // Members without finance access still get a link to their own share
+      if (!getEffectivePerms(u).finance) hubApi.get('me').then(m => setMember(!!m)).catch(() => {});
       // Refresh workspace label in the background
       companyApi.mine().then(res => {
         const co = res?.companies?.[0];
@@ -59,12 +62,13 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }: { mobileO
   const roleFmt = user?.role?.replace(/_/g, ' ').toLowerCase() || 'user';
 
   const filteredNav = useMemo(() => {
+    const share = { section: 'My money', items: [{ href: '/dashboard/finance-hub/me', label: 'My profit share', key: 'hub', perm: 'dashboard' as const }] };
     const lq = query.trim().toLowerCase();
-    return NAV.map(g => ({
+    return (member ? [...NAV, share] : NAV).map(g => ({
       ...g,
       items: g.items.filter(i => perms[i.perm] !== false && (!lq || i.label.toLowerCase().includes(lq))),
     })).filter(g => g.items.length > 0);
-  }, [perms, query]);
+  }, [perms, query, member]);
 
   // Collapse applies on desktop only; the mobile drawer is always full width.
   const isCollapsed = collapsed && !mobileOpen;
@@ -169,7 +173,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }: { mobileO
                 <div className="mx-1 my-2.5" style={{ height: 1, background: 'var(--border)' }} />
               )}
               {group.items.map(item => {
-                const active = pathname === item.href || (item.href !== '/dashboard' && pathname.startsWith(item.href));
+                const active = pathname === item.href || (item.href !== '/dashboard' && (pathname + '/').startsWith(item.href + '/'));
                 return (
                   <Link key={item.href} href={item.href}
                     title={isCollapsed ? item.label : undefined}

@@ -1,5 +1,9 @@
 // backend/controllers/expenseController.js
 const prisma = require('../lib/prisma');
+const accounts = require('../services/finance/bridge');
+
+// A refusal from the accounts is the user's to fix, so it is not a server error
+const fail = (res, err) => res.status(err.name === 'FinanceError' ? (err.code === 'FORBIDDEN' ? 403 : 409) : 500).json({ success: false, error: { message: err.message } });
 
 // ── EXPENSES ──────────────────────────────────────────────────
 
@@ -76,19 +80,21 @@ exports.updateExpense = async (req, res) => {
     if (b.notes       !== undefined) data.notes       = b.notes;
     if (b.status      !== undefined) data.status      = b.status;
     if (b.dueDate     !== undefined) data.dueDate     = b.dueDate ? new Date(b.dueDate) : null;
+    await accounts.guardExpense(companyId, id, data);
     const result = await prisma.expense.updateMany({ where: { expenseId: id, companyId, ...ownerScope(req) }, data });
     if (!result.count) return res.status(404).json({ success: false, error: { message: 'Expense not found or not permitted.' } });
     return res.json({ success: true, message: 'Updated.' });
-  } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
+  } catch (err) { return fail(res, err); }
 };
 
 exports.deleteExpense = async (req, res) => {
   try {
     const { id, companyId } = req.params;
+    await accounts.guardExpense(companyId, id);
     const result = await prisma.expense.updateMany({ where: { expenseId: id, companyId, ...ownerScope(req) }, data: { status: 'CANCELLED' } });
     if (!result.count) return res.status(404).json({ success: false, error: { message: 'Expense not found or not permitted.' } });
     return res.json({ success: true, message: 'Cancelled.' });
-  } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
+  } catch (err) { return fail(res, err); }
 };
 
 // ── BULK CSV IMPORT ───────────────────────────────────────────
@@ -272,9 +278,10 @@ exports.deleteStatement = async (req, res) => {
     const { companyId, statementId } = req.params;
     const stmt = await prisma.bankStatement.findFirst({ where: { statementId, companyId } });
     if (!stmt) return res.status(404).json({ success: false, error: { message: 'Not found.' } });
+    if (await prisma.finBankMatch.count({ where: { txn: { statementId } } })) return res.status(409).json({ success: false, error: { message: 'Lines of this statement are matched in the Finance Hub. Unmatch them first.' } });
     await prisma.bankStatement.delete({ where: { statementId } });
     return res.json({ success: true, message: 'Deleted.' });
-  } catch (err) { return res.status(500).json({ success: false, error: { message: err.message } }); }
+  } catch (err) { return fail(res, err); }
 };
 
 // ── RECONCILIATION ────────────────────────────────────────────

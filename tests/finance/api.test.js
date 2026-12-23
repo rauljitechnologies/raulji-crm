@@ -1,0 +1,224 @@
+'use strict';
+if (!process.env.FINANCE_TEST_DB) throw new Error('Run with: npm run test:finance (uses a throwaway database)');
+process.env.JWT_SECRET = 'test-only';
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const express = require('express');
+const jwt = require('jsonwebtoken');
+const prisma = require('../../backend/lib/prisma');
+
+let server, base, A, B, admin, outsider, boss, sagar, bank, bankB, sm, ym;
+const Q = 'from=2026-04-01&to=2027-03-31';
+async function call(user, method, path, body) {
+  const res = await fetch(base + path, { method, headers: { 'Content-Type': 'application/json', ...(user && { Authorization: 'Bearer ' + jwt.sign({ userId: user.userId, role: user.role, companyId: user.companyId }, 'test-only') }) }, body: body && JSON.stringify(body) });
+  const type = res.headers.get('content-type') || '';
+  return { status: res.status, type, ...(type.includes('json') ? await res.json() : { file: Buffer.from(await res.arrayBuffer()) }) };
+}
+const ok = async (...a) => { const r = await call(...a); assert.ok(r.success, `${a[1]} ${a[2]}: ${r.status} ${r.error?.message}`); return r.data; };
+const no = async (status, pattern, ...a) => { const r = await call(...a); assert.equal(r.status, status, `${a[2]}: ${JSON.stringify(r)}`); assert.match(r.error.message, pattern); };
+const co = (c) => `/companies/${c}/finance-hub`;
+const see = async (path, user = boss) => ok(user, 'GET', `/finance-hub/${path}${path.includes('?') ? '&' : '?'}${Q}`);
+
+before(async () => {
+  const app = express(); app.use(express.json({ limit: '10mb' })); app.use(require('../../backend/routes'));
+  await new Promise((r) => { server = app.listen(0, '127.0.0.1', r); });
+  base = `http://127.0.0.1:${server.address().port}`;
+  const mk = async (k, gst) => (await prisma.company.create({ data: { name: `Api ${k}`, slug: `api-${k}`, apiKey: `api${k}`, apiSecret: 's', gst } })).companyId;
+  A = await mk('A', '24AAAAA0000A1Z5'); B = await mk('B', null);
+  const u = (name, role, companyId) => prisma.user.create({ data: { name, email: `${name}@test.local`, password: 'x', role, companyId } });
+  boss = await u('boss', 'SUPER_ADMIN', A); admin = await u('admin', 'ADMIN', A); outsider = await u('outsider', 'ADMIN', B); sagar = await u('sagar', 'SALES_REP', A);
+});
+after(async () => { server.close(); await prisma.$disconnect(); });
+
+test('access: login, role and company are all checked', async () => {
+  await no(401, /token/i, null, 'GET', '/finance-hub/overview');
+  await no(403, /permission/i, sagar, 'GET', '/finance-hub/overview');
+  await no(403, /company/i, outsider, 'GET', `/finance-hub/overview?companyId=${A}`);
+  await no(403, /company/i, outsider, 'POST', `${co(A)}/expenses`, {});
+  assert.deepEqual((await see('overview', outsider)).companies.map((c) => c.companyId), [B]);
+  await no(403, /Super Admin/, admin, 'PUT', `${co(A)}/settings`, { minReserve: 0 });
+  await no(403, /Super Admin/, admin, 'POST', `${co(A)}/shares`, { effectiveFrom: '2026-04-01', shares: [] });
+  assert.equal(await ok(admin, 'GET', '/finance-hub/me'), null);
+});
+
+test('before set-up the old screens behave exactly as they did', async () => {
+  const inv = await ok(admin, 'POST', `/companies/${B}/invoices`.replace(B, A), { clientName: 'Old', invoiceDate: '2026-02-10', items: [{ description: 'x', quantity: 1, unitPrice: 1000, gstPercent: 18 }] });
+  await ok(admin, 'PUT', `/companies/${A}/invoices/${inv.invoiceId}/mark-paid`, { paidAmount: 500, paymentDate: '2026-02-12' });
+  const r = await ok(admin, 'PUT', `/companies/${A}/invoices/${inv.invoiceId}/mark-paid`, { paidAmount: 1180, paymentDate: '2026-02-12' });
+  assert.equal(r.status, 'PAID');
+  assert.equal(await prisma.finJournal.count({ where: { companyId: A } }), 0);
+});
+
+test('set-up: start date, bank, members, split', async () => {
+  for (const c of [A, B]) await ok(boss, 'PUT', `${co(c)}/settings`, { startDate: '2026-04-01', minReserve: 40000 });
+  bank = (await ok(boss, 'POST', `${co(A)}/bank-accounts`, { name: 'HDFC', openingBalance: 100000 })).bankAccountId;
+  bankB = (await ok(boss, 'POST', `${co(B)}/bank-accounts`, { name: 'SBI', openingBalance: 5000 })).bankAccountId;
+  ym = (await ok(boss, 'POST', '/finance-hub/members', { name: 'Api Yuvraj', userId: admin.userId })).memberId;
+  sm = (await ok(boss, 'POST', '/finance-hub/members', { name: 'Api Sagar', userId: sagar.userId })).memberId;
+  await no(400, /100/, boss, 'POST', `${co(A)}/shares`, { effectiveFrom: '2026-04-01', shares: [{ memberId: null, percent: 30 }, { memberId: ym, percent: 35 }] });
+  await ok(boss, 'POST', `${co(A)}/shares`, { effectiveFrom: '2026-04-01', shares: [{ memberId: null, percent: 30 }, { memberId: ym, percent: 35 }, { memberId: sm, percent: 35 }] });
+  await no(400, /start date cannot change/, boss, 'PUT', `${co(A)}/settings`, { startDate: '2026-05-01' });
+  const s = (await see('setup')).companies.find((c) => c.companyId === A);
+  assert.equal(s.startDate, '2026-04-01'); assert.equal(s.minReserve, 40000); assert.equal(s.bankAccounts.length, 1);
+});
+
+let inv;
+test('invoice from the hub: totals from the server, part payments, proof, limits', async () => {
+  assert.deepEqual(await ok(admin, 'POST', '/finance-hub/calc', { amount: 118000, inclusive: true, gstPercent: 18, tdsPercent: 10 }), { taxable: 100000, gst: 18000, cgst: 9000, sgst: 9000, igst: 0, total: 118000, tds: 10000, expected: 108000 });
+  const body = { clientName: 'Acme', project: 'Site', description: 'Work', amount: 100000, gstPercent: 18, gstType: 'CGST_SGST', tdsPercent: 10, invoiceDate: '2026-05-01', dueDate: '2026-05-31', total: 1 };
+  await no(400, /reason/, admin, 'POST', `${co(A)}/invoices`, { ...body, gstOverride: 17000 });
+  inv = (await ok(admin, 'POST', `${co(A)}/invoices`, { ...body, customValues: { 'PO number': '77', bad: { a: 1 } } })).invoiceId;
+  assert.deepEqual((await prisma.finInvoiceDetail.findUnique({ where: { invoiceId: inv } })).customValues, { 'PO number': '77' });
+  const pay = (b) => [admin, 'POST', `${co(A)}/invoices/${inv}/receipts`, { bankAccountId: bank, date: '2026-05-10', ...b }];
+  const { receiptId } = await ok(...pay({ bankAmount: 50000, tdsAmount: 5000, reference: 'UTR1', tdsSection: '194J' }));
+  await no(409, /reference/, ...pay({ bankAmount: 10, reference: 'utr1' }));
+  await no(400, /outstanding/, ...pay({ bankAmount: 63001 }));
+  await no(400, /before the accounts start/, ...pay({ bankAmount: 10, date: '2026-03-31' }));
+  await no(400, /bank account/i, ...pay({ bankAmount: 10, bankAccountId: bankB }));
+  const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(20)]).toString('base64');
+  const file = { entityType: 'RECEIPT', entityId: receiptId, fileName: 'proof ₹.png', mimeType: 'image/png', data: png };
+  await no(400, /PDF, JPG/, admin, 'POST', `${co(A)}/attachments`, { ...file, data: Buffer.from('<script>').toString('base64') });
+  await no(400, /not found/, outsider, 'POST', `${co(B)}/attachments`, file);
+  const a = await ok(admin, 'POST', `${co(A)}/attachments`, file);
+  assert.equal((await call(admin, 'GET', `${co(A)}/attachments/${a.attachmentId}/file`)).type, 'image/png');
+  assert.equal((await call(outsider, 'GET', `${co(B)}/attachments/${a.attachmentId}/file`)).status, 404);
+  let row = (await see(`invoices?companyId=${A}`)).find((i) => i.invoiceId === inv);
+  assert.equal(row.status, 'OVERDUE'); assert.equal(row.outstanding, 63000);
+  await ok(...pay({ bankAmount: 58000, tdsAmount: 5000, reference: 'UTR2' }));
+  row = (await see('invoices?status=PAID')).find((i) => i.invoiceId === inv);
+  assert.equal(row.outstanding, 0); assert.equal(row.tds, 10000);
+  await no(400, /certificate/, admin, 'PUT', `${co(A)}/receipts/${receiptId}/tds`, { status: 'VERIFIED' });
+  await ok(admin, 'PUT', `${co(A)}/receipts/${receiptId}/tds`, { status: 'VERIFIED', certificate: 'C1' });
+  const t = await see(`tax?companyId=${A}`);
+  assert.equal(t.tds.find((x) => x.receiptId === receiptId).tdsStatus, 'VERIFIED'); assert.equal(t.due, 18000);
+});
+
+test('old Invoices screen writes to the accounts', async () => {
+  const old = (m, id, path, b, user = admin) => [user, m, `/companies/${A}/invoices/${id}${path}`, b];
+  const item = (unitPrice) => [{ description: 'x', quantity: 1, unitPrice, gstPercent: 18 }];
+  const i = await ok(admin, 'POST', `/companies/${A}/invoices`, { clientName: 'Beta', invoiceDate: '2026-06-01', dueDate: '2026-06-30', items: item(10000) });
+  await ok(...old('POST', i.invoiceId, '/send', {}));
+  const owed = async () => (await see(`overview?companyId=${A}`)).total.now.receivable;
+  assert.equal(await owed(), 11800);
+  await ok(...old('PUT', i.invoiceId, '', { clientName: 'Beta Ltd', items: item(20000), status: 'SENT' }));
+  assert.equal(await owed(), 23600);
+  await no(409, /Mark as paid/, ...old('PUT', i.invoiceId, '', { status: 'PAID' }));
+  // the old dialog sends the running total each time
+  assert.equal((await ok(...old('PUT', i.invoiceId, '/mark-paid', { paidAmount: 10000, paymentDate: '2026-06-05' }))).status, 'PARTIAL');
+  const full = await ok(...old('PUT', i.invoiceId, '/mark-paid', { paidAmount: 21600, tdsAmount: 2000, paymentDate: '2026-06-09' }));
+  assert.deepEqual(full, { status: 'PAID', paidAmount: 21600, tdsAmount: 2000 });
+  assert.equal(await prisma.finReceipt.count({ where: { invoiceId: i.invoiceId } }), 2);
+  await no(409, /total received so far/, ...old('PUT', i.invoiceId, '/mark-paid', { paidAmount: 21600, tdsAmount: 2000 }));
+  await no(409, /Reverse them/, ...old('PUT', i.invoiceId, '', { items: item(1) }));
+  await no(409, /Reverse them/, ...old('DELETE', i.invoiceId, ''));
+  await ok(...old('POST', i.invoiceId, '/send', {}));
+  assert.equal((await prisma.invoice.findUnique({ where: { invoiceId: i.invoiceId } })).status, 'PAID');
+  const c = await ok(sagar, 'POST', `/companies/${A}/invoices`, { clientName: 'Gamma', invoiceDate: '2026-06-01', items: item(5000) });
+  await ok(...old('POST', c.invoiceId, '/send', {}, sagar));
+  await no(409, /Ask an admin/, ...old('DELETE', c.invoiceId, '', undefined, sagar));
+  await ok(...old('DELETE', c.invoiceId, ''));
+  assert.equal(await owed(), 0);
+});
+
+test('expenses: old entries wait for "paid by", posted ones are protected, reimbursement', async () => {
+  const e = await ok(admin, 'POST', `/companies/${A}/expenses`, { date: '2026-06-10', category: 'TRAVEL', description: 'Taxi', amount: 1500 });
+  assert.deepEqual((await see('waiting')).expenses.map((x) => x.description), ['Taxi']);
+  await ok(admin, 'POST', `${co(A)}/expenses/${e.expenseId}/post`, { paidByMemberId: sm });
+  assert.equal((await see('waiting')).expenses.length, 0);
+  await ok(admin, 'PUT', `/companies/${A}/expenses/${e.expenseId}`, { date: '2026-06-10', amount: 1500, gstPercent: null, notes: 'ok', status: 'PAID' });
+  await no(409, /reverse it in the Finance Hub/, admin, 'PUT', `/companies/${A}/expenses/${e.expenseId}`, { amount: 9 });
+  await no(409, /Finance Hub/, admin, 'DELETE', `/companies/${A}/expenses/${e.expenseId}`);
+  const bill = { date: '2026-06-12', category: 'SOFTWARE', description: 'Hosting', amount: 10000, gstPercent: 18, itcEligible: true, vendor: 'V', vendorInvoiceNo: '9', bankAccountId: bank };
+  await ok(admin, 'POST', `${co(A)}/expenses`, bill);
+  await no(409, /already recorded/, admin, 'POST', `${co(A)}/expenses`, bill);
+  const x = await see(`expenses?companyId=${A}`);
+  assert.deepEqual(x.reimbursements.map((m) => m.amount), [1500]);
+  assert.equal(x.expenses.find((r) => r.description === 'Hosting').cost, 10000);
+});
+
+test('profit, withdrawals and what a member can see', async () => {
+  // income 120000, expense 11500
+  const p = await see(`profit?companyId=${A}`);
+  assert.equal(p.total.distributable, 108500);
+  assert.equal(p.members.find((m) => m.memberId === sm).waiting, 37975);
+  await no(403, /Super Admin/, admin, 'POST', `${co(A)}/distributions`, { upTo: '2026-06-30' });
+  await ok(boss, 'POST', `${co(A)}/distributions`, { upTo: '2026-06-30' });
+  const ask = (memberId, amount) => ok(admin, 'POST', `${co(A)}/withdrawals`, { memberId, bankAccountId: bank, amount });
+  const act = (user, id, a, b = {}) => [user, 'POST', `${co(A)}/withdrawals/${id}/${a}`, b];
+  const own = await ask(ym, 1000);
+  await no(403, /own withdrawal/, ...act(admin, own.withdrawalId, 'approve'));
+  await ok(...act(boss, own.withdrawalId, 'reject', { reason: 'later' }));
+  const w = await ask(sm, 37975);
+  await ok(...act(admin, w.withdrawalId, 'approve'));
+  await ok(...act(admin, w.withdrawalId, 'pay', { date: '2026-07-01', reference: 'W1' }));
+  const me = await ok(sagar, 'GET', '/finance-hub/me');
+  assert.equal(me.total.earned, 37975); assert.equal(me.total.left, 0); assert.equal(me.total.reimbursementDue, 1500);
+  assert.deepEqual(me.withdrawals.map((x) => x.member), ['Api Sagar']);
+  assert.ok(!JSON.stringify(me).includes('Yuvraj'));
+});
+
+test('GST payment and filing', async () => {
+  await no(400, /due/, admin, 'POST', `${co(A)}/gst/pay`, { year: 2026, month: 5, amount: 99999, bankAccountId: bank, date: '2026-06-18' });
+  await ok(admin, 'POST', `${co(A)}/gst/pay`, { year: 2026, month: 5, amount: 18000, bankAccountId: bank, date: '2026-06-18', reference: 'CH1' });
+  await ok(admin, 'POST', `${co(A)}/gst/file`, { year: 2026, month: 5, reference: 'ARN1' });
+  const m = (await see(`tax?companyId=${A}`)).months.find((x) => x.month === '2026-05');
+  assert.deepEqual([m.output, m.paid, m.filed, m.dueDate, m.paidOn], [18000, 18000, true, '2026-06-20', '2026-06-18']);
+});
+
+test('bank statement: upload twice, auto-match, ignore', async () => {
+  const up = (rows) => ok(admin, 'POST', `${co(A)}/bank-accounts/${bank}/statement`, { rows });
+  const rows = [{ date: '2026-05-11', description: 'ACME', credit: 50000, debit: '', balance: 150000 }, { date: '2026-06-18', description: 'GST', debit: 18000, credit: 0, balance: 132000 }, { date: '2026-06-20', description: 'Bank fee', debit: 12, balance: 131988 }];
+  assert.deepEqual(await up(rows), { added: 3, skipped: 0, matched: 2 });
+  assert.deepEqual(await up(rows), { added: 0, skipped: 3, matched: 0 });
+  let r = await ok(admin, 'GET', `${co(A)}/bank-accounts/${bank}/reconcile`);
+  assert.equal(r.statement, 131988); assert.equal(r.book, (await see(`bank?companyId=${A}`)).total);
+  const fee = r.txns.find((t) => t.status === 'UNMATCHED'), line = r.ledger.find((l) => !l.txnId);
+  await no(400, /amounts are different/, admin, 'POST', `${co(A)}/bank-accounts/${bank}/match`, { txnId: fee.txnId, lineId: line.lineId });
+  await ok(admin, 'POST', `${co(A)}/bank-accounts/${bank}/match`, { txnId: fee.txnId, action: 'ignore' });
+  await no(400, /not found/, outsider, 'POST', `${co(B)}/bank-accounts/${bankB}/match`, { txnId: fee.txnId, action: 'ignore' });
+});
+
+test('dashboard adds up across companies', async () => {
+  await ok(boss, 'POST', `${co(B)}/entries`, { name: 'Interest', treatment: 'INCOME', amount: 700, date: '2026-07-02', bankAccountId: bankB });
+  const all = await see('overview'), a = await see(`overview?companyId=${A}`), b = await see(`overview?companyId=${B}`);
+  for (const k of ['bank', 'gstDue', 'free', 'receivable']) assert.equal(Math.round(all.total.now[k] * 100), Math.round((a.total.now[k] + b.total.now[k]) * 100), k);
+  assert.equal(all.total.period.income, 120700);
+  assert.equal(all.months.reduce((s, m) => s + m.income, 0), 120700);
+  assert.equal(all.months.length, 12);
+  assert.equal(all.tds.deducted, 12000); assert.equal(all.tds.verified, 5000);
+});
+
+test('CSV text cannot start a formula', async () => {
+  await ok(boss, 'POST', `${co(B)}/invoices`, { clientName: '=HYPERLINK("x")', description: 'd', amount: 100, gstType: 'EXEMPT', invoiceDate: '2026-07-01', dueDate: '2026-07-31' });
+  const csv = (await call(boss, 'GET', `/finance-hub/reports/client-billing?${Q}&format=csv`)).file.toString('utf8');
+  assert.ok(csv.includes(`"'=HYPERLINK(""x"")"`));
+});
+
+test('all 15 reports: screen, CSV and Excel carry the same rows', async () => {
+  const list = await ok(boss, 'GET', '/finance-hub/reports');
+  assert.equal(list.length, 15);
+  for (const { key } of list) {
+    const r = await see(`reports/${key}`);
+    assert.ok(r.rows.length, `${key} has no rows`);
+    const csv = (await call(boss, 'GET', `/finance-hub/reports/${key}?${Q}&format=csv`)).file.toString('utf8');
+    assert.equal(csv.trim().split('\r\n').length, 1 + r.rows.length + (Object.keys(r.totals).length ? 1 : 0), key);
+    assert.equal((await call(boss, 'GET', `/finance-hub/reports/${key}?${Q}&format=xlsx`)).file.slice(0, 2).toString(), 'PK');
+  }
+  assert.equal((await see('reports/monthly-income')).totals.income, 120700);
+  assert.equal((await see('reports/daily')).totals.net, (await see('bank')).total);
+  assert.deepEqual((await see(`reports/withdrawals?memberId=${ym}`)).rows, []);
+  await no(400, /not found/, boss, 'GET', '/finance-hub/reports/constructor');
+});
+
+test('settings, categories, custom fields and the audit trail', async () => {
+  await ok(admin, 'PUT', `${co(A)}/categories`, { kind: 'EXPENSE', name: 'Legal' });
+  await ok(admin, 'PUT', `${co(A)}/categories`, { kind: 'EXPENSE', name: 'RENT', isActive: false });
+  await ok(admin, 'PUT', `${co(A)}/custom-fields`, { appliesTo: 'ENTRY', label: 'Branch', type: 'SELECT', options: ['Surat', 'Pune'] });
+  await no(400, /GST rates/, admin, 'PUT', `${co(A)}/settings`, { gstRates: [18, 140] });
+  const s = (await see('setup')).companies.find((c) => c.companyId === A);
+  assert.ok(s.categories.EXPENSE.find((c) => c.name === 'Legal').isActive); assert.equal(s.categories.EXPENSE.find((c) => c.name === 'RENT').isActive, false);
+  assert.deepEqual(s.customFields[0].options, ['Surat', 'Pune']);
+  const log = await see(`audit?companyId=${A}`);
+  assert.ok(log.total > 20); assert.equal(log.rows[0].user, 'admin');
+  assert.ok(!(await see('audit', outsider)).rows.some((r) => r.companyId !== B));
+});
