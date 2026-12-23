@@ -117,6 +117,7 @@ exports.fileGst = handle((req, c, u) => withCompany(c, async (tx) => {
 }));
 
 // ── Bank ─────────────────────────────────────────────────────
+exports.setBankBalance = handle((req, c, u) => { superOnly(req); return P.setBankBalance(c, { balance: req.body.balance, date: H.today() }, u); });
 exports.createBankAccount = handle(async (req, c, u) => { const start = (await prisma.finSettings.findUnique({ where: { companyId: c } }))?.startDate; return { bankAccountId: (await P.createBankAccount(c, { ...req.body, openingDate: req.body.openingDate || start }, u)).bankAccountId }; });
 exports.updateBankAccount = handle((req, c, u) => withCompany(c, async (tx) => {
   const a = need(await tx.finBankAccount.findFirst({ where: { bankAccountId: req.params.id, companyId: c } }), 'Bank account not found.');

@@ -72,6 +72,8 @@
 .fh-form { display: flex; flex-direction: column; gap: 16px; font-size: 14px; color: var(--text); }
 .fh-side a { display: flex; align-items: center; gap: 11px; padding: 11px 13px; border-radius: 11px; font-size: 13.5px; font-weight: 600; color: var(--text-2); margin-bottom: 3px; }
 .fh-side a:hover { background: var(--surface-2); } .fh-side a[aria-current='page'] { background: var(--primary-soft); color: var(--primary); }
+.fh-cash { border: 1px solid var(--border); border-radius: 14px; padding: 16px; min-width: 0; } .fh-cash > .fh-head { margin-bottom: 10px; align-items: center; }
+.fh-free { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; border-top: 2px solid var(--border-strong); padding: 12px 0; font-weight: 700; } .fh-free b { font-size: 26px; font-weight: 800; letter-spacing: -0.03em; }
 .fh-tiles { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); margin: 16px 0; }
 .fh-tile { position: relative; }
 .fh-tile > button { display: block; width: 100%; height: 100%; text-align: left; padding: 13px 15px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer; }

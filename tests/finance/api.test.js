@@ -369,6 +369,25 @@ test('assigning an invoice to Finance counts it, and taking it back undoes that'
   assert.deepEqual([await state(old), await state(dead)], ['NO', 'NO']);
 });
 
+test('the real bank balance can be entered, and later entries move on from it', async () => {
+  const read = async () => { const c = (await see(`overview?companyId=${B}`)).companies[0]; return c; }, set = (balance, who = boss) => [who, 'PUT', `${co(B)}/bank-balance`, { balance }], start = await read();
+  assert.equal(start.balanceSetOn, null);
+  await no(403, /Super Admin/, admin, 'PUT', `${co(A)}/bank-balance`, { balance: 5 });
+  for (const bad of ['', -1, 'x']) assert.equal((await call(...set(bad))).status, 400);
+  assert.deepEqual((await read()).now, start.now);
+  await ok(...set(90000.5)); let c = await read();
+  assert.equal(c.now.bank, 90000.5); assert.ok(c.balanceSetOn);
+  assert.deepEqual([c.now.cashProfit, c.now.gstDue, c.now.distributable], [start.now.cashProfit, start.now.gstDue, start.now.distributable]);
+  assert.equal(c.now.free, Math.round((start.now.free + 90000.5 - start.now.bank) * 100) / 100);
+  const { withdrawalId } = await ok(boss, 'POST', `${co(B)}/drawings`, { memberId: sm, bankAccountId: bankB, amount: 500, date: '2026-08-10', comment: 'Taken' });
+  assert.equal((await read()).now.bank, 89500.5);
+  // entering it again replaces the first one instead of adding to it
+  await ok(...set(100)); assert.equal((await read()).now.bank, 100);
+  await ok(...set(0)); assert.equal((await read()).now.bank, 0);
+  await ok(boss, 'POST', `${co(B)}/withdrawals/${withdrawalId}/reverse`, { reason: 'test' });
+  await ok(...set(start.now.bank)); c = await read(); assert.deepEqual({ ...c.now, memberProfit: {} }, { ...start.now, memberProfit: {} }); assert.equal(c.now.memberProfit[sm], 0);
+});
+
 test('profit a member has already taken is not an expense', async () => {
   const read = async () => { const o = (await see(`overview?companyId=${B}`)).total; return [o.now.bank, o.period.expense, o.now.distributable, o.now.memberProfit[sm] || 0]; }, post = (b, who = boss) => [who, 'POST', `${co(B)}/drawings`, { memberId: sm, bankAccountId: bankB, amount: 400, date: '2026-08-10', ...b }];
   const start = await read();

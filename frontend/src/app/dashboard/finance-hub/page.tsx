@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { hubApi } from '@/lib/api';
 import { Btn, Card, Note, Page, Table, amount, date, money, total, useDialog, useHub, useLoad } from '@/components/finance-hub/kit';
+import { Cash } from '@/components/finance-hub/cash';
 import { Collection } from '@/components/finance-hub/collection';
 import { DIRECT, Receive } from '@/components/finance-hub/receive';
 import { Spending } from '@/components/finance-hub/spending';
@@ -19,6 +20,7 @@ export default function Overview() {
   return (
     <Page title="Finance overview" sub={`${date(h.range.from, true)} to ${date(h.range.to, true)}`} load={load}>
       {!!totals.length && <>
+        <Cash companies={d.companies} to={h.range.to} after={after} />
         <div className="fh-kpis" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))' }}>{totals.map(([l, v, s]) => <div key={l} className="fh-card fh-kpi"><span>{l}</span><b>{money(v)}</b><small>{s}</small></div>)}</div>
         <Card>
           <span className="fh-sub" style={{ fontWeight: 600 }}>Net Total</span>

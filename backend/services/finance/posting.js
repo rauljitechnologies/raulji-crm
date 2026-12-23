@@ -25,6 +25,24 @@ async function createBankAccount(companyId, b, userId) {
   });
 }
 
+// The real bank balance on `date`, typed in by hand. The part the entries do not explain is
+// kept as the opening balance, so later entries move on from the real figure. Entering
+// it again replaces the earlier one, and profit and GST are never touched.
+async function setBankBalance(companyId, { balance, date }, userId) {
+  need(text(balance), 'Enter the bank balance.');
+  const real = nonNegative(balance, 'Bank balance');
+  return withCompany(companyId, async (tx) => {
+    const start = need((await tx.finSettings.findUnique({ where: { companyId } }))?.startDate, 'Set the accounts start date first.');
+    const acc = need(await tx.finBankAccount.findFirst({ where: { companyId }, orderBy: { createdAt: 'asc' } }), 'Set the accounts start date first.');
+    const old = (await standing(tx, 'BANK_BALANCE', companyId))[0], before = (await balances(tx, companyId, { to: date })).total.BANK;
+    if (old) await reverse(tx, old.journalId, { date: old.date, userId, reason: 'Bank balance entered again' });
+    const gap = real - (await balances(tx, companyId, { to: date })).total.BANK;
+    if (gap) await post(tx, { companyId, date: start, kind: 'OPENING', sourceType: 'BANK_BALANCE', sourceId: companyId, memo: 'Bank balance entered', userId, lines: [dr('BANK', gap, { bankAccountId: acc.bankAccountId }), cr('CAPITAL', gap)] });
+    await audit(tx, { companyId, userId, action: 'UPDATE', entity: 'BANK_BALANCE', entityId: companyId, before: { bank: rupees(before) }, after: { bank: rupees(real), date } });
+    return { balance: rupees(real) };
+  });
+}
+
 async function transfer(companyId, { fromId, toId, amount, date, reference }, userId) {
   const p = positive(amount, 'Amount');
   if (!fromId || !toId || fromId === toId) throw new FinanceError('Choose two different bank accounts.');
@@ -321,4 +339,4 @@ async function payGst(companyId, { year, month, amount, bankAccountId, date, ref
   });
 }
 
-module.exports = { postInvoiceTx, postExpenseTx, createBankAccount, transfer, postInvoice, reverseInvoice, recordReceipt, reverseReceipt, postExpense, payExpense, editExpense, reverseExpense, createEntry, settleEntry, reverseEntry, payGst };
+module.exports = { postInvoiceTx, postExpenseTx, createBankAccount, setBankBalance, transfer, postInvoice, reverseInvoice, recordReceipt, reverseReceipt, postExpense, payExpense, editExpense, reverseExpense, createEntry, settleEntry, reverseEntry, payGst };

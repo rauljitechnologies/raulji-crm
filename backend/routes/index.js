@@ -214,6 +214,7 @@ router.post(`${FH}/entries/:id/settle`,          ...authAdmin, hub.settleEntry);
 router.post(`${FH}/entries/:id/reverse`,         ...authAdmin, hub.reverseEntry);
 router.post(`${FH}/gst/pay`,                     ...authAdmin, hub.payGst);
 router.post(`${FH}/gst/file`,                    ...authAdmin, hub.fileGst);
+router.put( `${FH}/bank-balance`,                ...authAdmin, hub.setBankBalance);
 router.post(`${FH}/bank-accounts`,               ...authAdmin, hub.createBankAccount);
 router.put( `${FH}/bank-accounts/:id`,           ...authAdmin, hub.updateBankAccount);
 router.get( `${FH}/bank-accounts/:id/reconcile`, ...authAdmin, hub.reconciliation);
