@@ -22,7 +22,7 @@ export default function Overview() {
     <Page title="Finance overview" sub={`${date(h.range.from, true)} to ${date(h.range.to, true)}`} load={load}>
       {!!totals.length && <>
         {h.superAdmin && <SheetCard />}
-        <Cash companies={d.companies} members={d.members} to={h.range.to} />
+        <Cash companies={d.companies} members={d.members} company={d.company} to={h.range.to} />
         <div className="fh-kpis" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))' }}>{totals.map(([l, v, s]) => <div key={l} className="fh-card fh-kpi"><span>{l}</span><b>{money(v)}</b><small>{s}</small></div>)}</div>
         <Card>
           <span className="fh-sub" style={{ fontWeight: 600 }}>Net Total</span>

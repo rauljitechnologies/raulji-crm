@@ -553,6 +553,11 @@ test('the Google Sheet copy: Super Admin only, all or nothing, and other tabs st
   const id = req.find((x) => x.addSheet?.properties.title === 'Overview').addSheet.properties.sheetId, start = (await see('setup')).companies.map((c) => c.startDate).filter(Boolean).sort()[0], today = (await see('setup')).today;
   const scr = await ok(boss, 'GET', `/finance-hub/overview?from=${start}&to=${today}`), val = (k) => write(id).find((x) => x.values[0].userEnteredValue.stringValue === k).values[1].userEnteredValue.numberValue;
   assert.equal(val('Payment Received Total'), scr.billing.received); assert.equal(val('Net Total'), scr.billing.net); assert.equal(val('Invoice Grand Total'), scr.billing.billed);
+  // members, company and total: nothing of the profit is lost between them
+  const mid = req.find((x) => x.addSheet?.properties.title === 'Members').addSheet.properties.sheetId, rows = write(mid).slice(1).map((x) => x.values.map((v) => v.userEnteredValue?.numberValue ?? v.userEnteredValue?.stringValue)), tot = rows.at(-1), rest = rows.slice(0, -1);
+  assert.equal(rest.at(-1)[0], 'Company'); assert.equal(tot[0], 'Total');
+  for (const k of [2, 3, 4]) assert.equal(Math.round(rest.reduce((a, x) => a + x[k], 0) * 100), Math.round(tot[k] * 100));
+  assert.equal(val('Company share of the profit'), rest.at(-1)[2]);
   await ok(admin, 'PUT', `${co(A)}/categories`, { kind: 'EXPENSE', name: 'Sheet test' });
   deny = true; await no(400, /as Editor/, boss, 'POST', '/finance-hub/sheet/sync');
   const bad = await ok(boss, 'GET', '/finance-hub/sheet'); assert.match(bad.error, /as Editor/); assert.equal(bad.last.at, s.last.at);

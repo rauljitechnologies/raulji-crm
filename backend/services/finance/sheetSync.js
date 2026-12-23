@@ -27,19 +27,24 @@ async function build(at = new Date()) {
   // As on the Overview: with one split for every company, the profit of all of them is shared as one sum
   const pct = (i, id) => H.num(rules[i]?.lines.find((l) => l.memberId === id)?.percent), pool = Math.max(0, now('distributable'));
   const people = ov.members.filter((m) => m.isActive || m.withdrawn || m.earned), one = people.every((m) => cos.every((_, i) => pct(i, m.memberId) === pct(0, m.memberId)));
+  const members = people.map((m) => { const share = H.sum([m.earned, one ? Math.round(paise(pool) * pct(0, m.memberId) / 100) / 100 : m.waiting], (x) => x); return { name: m.name, percent: one ? pct(0, m.memberId) : null, share, taken: m.withdrawn, left: minus(share, m.withdrawn) }; });
+  // Whatever the members do not get is the company's, and so is a loss
+  const profit = H.sum([now('distributable'), ov.company.earned, ...people.map((m) => m.earned)], (x) => x), own = minus(profit, ...members.map((m) => m.share)), drawn = H.sum(members, (m) => m.taken);
+  members.push({ name: 'Company', percent: one ? Math.round((100 - members.reduce((a, m) => a + m.percent, 0)) * 1000) / 1000 : null, share: own, taken: 0, left: own }, { name: 'Total', percent: null, share: profit, taken: drawn, left: minus(profit, drawn) });
+  const gstDue = H.sum(live, (c) => Math.max(0, c.now.gstDue));
   const line = (label, value) => ({ label, value });
   return [
     { title: 'Overview', columns: [T('label', 'Finance overview'), M('value', 'Amount')], rows: [
       line('Last sync', clock(at)), line('Period', `${r.from.split('-').reverse().join('/')} to ${r.to.split('-').reverse().join('/')}`),
       line('Invoice Grand Total', ov.billing.billed), line('Invoice Sub Total', ov.billing.taxable), line('Invoice GST Total', ov.billing.gst), line('Payment Received Total', ov.billing.received), line('GST in Payment Received', ov.billing.gstCollected), line('TDS Deducted by Client', ov.tds.deducted), line('Net Total', ov.billing.net),
-      line('Expenses', now('expense')), line('Profit taken by members', H.sum(taken, (w) => w.amount)), line('Balance from these entries', now('bank')), line('GST to be paid', H.sum(live, (c) => Math.max(0, c.now.gstDue))), line('Holding amount', now('reserve')), line('Profit', minus(now('income'), now('expense'))),
+      line('Expenses', now('expense')), line('Profit taken by members', H.sum(taken, (w) => w.amount)), line('Balance from these entries', now('bank')), line('GST to be paid', gstDue), line('Money the company has now, after GST and bills', minus(now('bank'), gstDue, now('payable'), now('reimbursements'))), line('Holding amount', now('reserve')), line('Profit', minus(now('income'), now('expense'))), line('Company share of the profit', own),
       line('Note', 'These tabs are written again at every sync. Keep your own notes in another tab.')] },
     { title: 'Invoices', columns: [T('company', 'Company'), T('number', 'Invoice'), T('client', 'Party'), D('date'), D('dueDate', 'Due date'), M('taxable', 'Sub total'), M('gst', 'GST'), M('total', 'Total'), M('received', 'Received'), M('tds', 'TDS'), M('outstanding', 'Pending'), T('status', 'Status')], rows: bills },
     { title: 'Payments', columns: [D('date'), T('company', 'Company'), T('number', 'Invoice'), T('client', 'Party'), M('bankAmount', 'Received'), M('gst', 'GST in it'), M('tds', 'TDS by client'), M('net', 'Net earning')], rows: payments.sort(newest('date')) },
     { title: 'Without invoice', columns: [D('date'), T('company', 'Company'), T('name', 'For'), T('type', 'Type'), M('amount', 'Sub total'), M('gst', 'GST'), M('tds', 'TDS by client'), M('received', 'Total less TDS'), T('direction', 'Direction'), T('status', 'Status'), T('description', 'Comment')], rows: ent.filter((e) => e.status !== 'REVERSED') },
     { title: 'Expenses', columns: [D('date'), T('company', 'Company'), T('description', 'Expense for'), T('category', 'Category'), M('total', 'Amount'), T('status', 'Status')], rows: exp },
     { title: 'Profit taken', columns: [D('paidOn'), T('member', 'Member'), T('company', 'Company'), M('amount', 'Amount')], rows: taken.sort(newest('paidOn')) },
-    { title: 'Members', columns: [T('name', 'Member'), { key: 'percent', label: 'Share %', type: 'number' }, M('share', 'Share'), M('taken', 'Already taken'), M('left', 'Left to take')], rows: people.map((m) => { const share = H.sum([m.earned, one ? Math.round(paise(pool) * pct(0, m.memberId) / 100) / 100 : m.waiting], (x) => x); return { name: m.name, percent: one ? pct(0, m.memberId) : null, share, taken: m.withdrawn, left: minus(share, m.withdrawn) }; }) },
+    { title: 'Members', columns: [T('name', 'Whose'), { key: 'percent', label: 'Share %', type: 'number' }, M('share', 'Share'), M('taken', 'Already taken'), M('left', 'Left to take')], rows: members },
   ];
 }
 

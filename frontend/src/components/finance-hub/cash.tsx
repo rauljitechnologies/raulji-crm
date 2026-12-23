@@ -5,8 +5,9 @@ import Link from 'next/link';
 import { Card, Note, Rows, Table, amount, date, money, short, useHub } from '@/components/finance-hub/kit';
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
+const add0 = (rows: any[], f: (x: any) => number) => r2(rows.reduce((a, x) => a + (f(x) || 0), 0));
 
-export function Cash({ companies, members, to }: { companies: any[]; members: any[]; to: string }) {
+export function Cash({ companies, members, company, to }: { companies: any[]; members: any[]; company: any; to: string }) {
   const h = useHub(), list = companies.filter((c) => c.startDate), both = list.length > 1;
   const add = (f: (c: any) => number) => list.reduce((a, c) => a + Math.round((f(c) || 0) * 100), 0) / 100, moved = (k: string) => add((c) => c.cash?.[k]);
   if (!list.length) return null;
@@ -21,6 +22,11 @@ export function Cash({ companies, members, to }: { companies: any[]; members: an
   const people = members.filter((m) => m.isActive || m.withdrawn || m.earned), same = [null, ...people.map((m) => m.memberId)].every((id) => list.every((c) => pct(c, id) === pct(list[0], id)));
   const part = (id: string | null, waiting: number) => (same ? r2(Math.max(0, toShare) * pct(list[0], id) / 100) : waiting);
   const shares = people.map((m) => { const share = r2(m.earned + part(m.memberId, m.waiting)); return { id: m.memberId, name: m.name, pct: same ? `${pct(list[0], m.memberId)}%` : '', share, taken: m.withdrawn, left: r2(share - m.withdrawn) }; }).filter((m) => m.share || m.taken);
+
+  // Whatever the members do not get is the company's, and so is a loss
+  const all = r2(toShare + (company?.earned || 0) + add0(people, (m) => m.earned)), out = add0(people, (m) => m.withdrawn), own = r2(all - add0(shares, (m) => m.share));
+  const everyone = [...shares, { id: 'company', name: 'Company', pct: same ? `${r2(100 - add0(people, (m) => pct(list[0], m.memberId)))}%` : '', share: own, taken: 0, left: own }];
+  const inHand = r2(bank - gst - bills - owed);
 
   return (
     <Card title="Money in the bank and free to use" sub={`${both ? `${list.map((c) => short(c.name)).join(' and ')} together, as` : 'As'} on ${date(to, true)}`}>
@@ -42,7 +48,8 @@ export function Cash({ companies, members, to }: { companies: any[]; members: an
         <div className="fh-cash">
           <h2>Profit{both && ', both companies together'.replace('both', list.length > 2 ? 'all' : 'both')}</h2>
           <Rows rows={[['Payments received and TDS, without GST', income], ['Expenses', -spent], ['Profit', profit, true]]} />
-          {!!shares.length && <Table id={(m) => m.id} rows={shares} cols={[['Member', (m) => <>{m.name}{m.pct && <small>{m.pct} of the profit</small>}</>], ['Share', (m) => amount(m.share), true], ['Already taken', (m) => amount(m.taken), true], ['Left to take', (m) => <>{amount(m.left)}{m.left < 0 && <small>Taken more than the share</small>}</>, true]]} />}
+          <Table id={(m) => m.id} rows={everyone} foot={['Total', money(all), money(out), money(r2(all - out))]} cols={[['Whose', (m) => <>{m.name}{m.pct && <small>{m.pct} of the profit</small>}</>], ['Share', (m) => amount(m.share), true], ['Already taken', (m) => amount(m.taken), true], ['Left to take', (m) => <>{amount(m.left)}{m.left < 0 && <small>{m.id === 'company' ? 'In loss' : 'Taken more than the share'}</small>}</>, true]]} />
+          <Rows rows={[['Money the company has now, after GST and bills', inHand, true]]} />
         </div>
       </div>
     </Card>
