@@ -7,7 +7,7 @@ import { Btn, Card, Note, Rows, Table, amount, date, money, short, useDialog, us
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-export function Cash({ companies, members, invoices, to, after }: { companies: any[]; members: any[]; invoices: any[]; to: string; after: () => void }) {
+export function Cash({ companies, members, to, after }: { companies: any[]; members: any[]; to: string; after: () => void }) {
   const h = useHub(), dlg = useDialog(after), list = companies.filter((c) => c.startDate), both = list.length > 1;
   const add = (f: (c: any) => number) => list.reduce((a, c) => a + Math.round((f(c) || 0) * 100), 0) / 100, moved = (k: string) => add((c) => c.cash?.[k]);
   // One button and one popup for every company; a box left empty changes nothing
@@ -19,9 +19,6 @@ export function Cash({ companies, members, invoices, to, after }: { companies: a
     run: async (v: any) => { const set = typed(v); if (!set.length) throw new Error('Enter the bank balance.'); for (const c of set) await hubApi.co(c.companyId, 'bank-balance', { balance: v[c.companyId] }, 'PUT'); } });
   if (!list.length) return null;
 
-  // The invoices whose payments make up the money received
-  const came = (c: any) => invoices.filter((i) => i.posted && i.companyId === c.companyId).map((i) => ({ number: i.number, client: i.client, got: i.receipts.filter((x: any) => x.status === 'POSTED' && x.date <= to).reduce((a: number, x: any) => a + x.bankAmount, 0) })).filter((x) => x.got > 0);
-  const small = (k: string, l: string, v: number) => [<small key={k}>{l}</small>, <small key="v">{money(v)}</small>];
   // GST credit of one company cannot pay the GST of another
   const bank = add((c) => c.now.bank), gst = add((c) => Math.max(0, c.now.gstDue)), bills = add((c) => c.now.payable), owed = add((c) => c.now.reimbursements), hold = add((c) => c.now.reserve);
   const free = r2(bank - gst - bills - owed - hold), missing = list.filter((c) => !c.balanceSetOn);
@@ -39,7 +36,7 @@ export function Cash({ companies, members, invoices, to, after }: { companies: a
       <div className="fh-grid">
         <div className="fh-cash s6">
           <h2>Bank money</h2>
-          <Rows rows={[['Payments received', moved('RECEIPT')], ...list.flatMap((c) => [...(both ? [[<b key={c.companyId}>{short(c.name)}</b>, c.cash?.RECEIPT || 0]] : []), ...came(c).map((x: any) => small(x.number, `${x.number}, ${x.client}`, x.got))]),
+          <Rows rows={[['Payments received', moved('RECEIPT')], ...(both ? list.map((c) => [<small key={c.companyId}>{short(c.name)}</small>, <small key="v">{money(c.cash?.RECEIPT || 0)}</small>]) : []),
             moved('OPENING') !== 0 && ['Money not in these entries', moved('OPENING')], ['Expenses', moved('EXPENSE')], ['Profit taken by members', moved('WITHDRAWAL')], moved('GST_PAYMENT') !== 0 && ['GST paid', moved('GST_PAYMENT')], moved('OTHER') !== 0 && ['Other entries', moved('OTHER')],
             [missing.length ? 'Balance from these entries' : 'In the bank', bank, true]]} />
         </div>
@@ -49,7 +46,7 @@ export function Cash({ companies, members, invoices, to, after }: { companies: a
             ...list.filter((c) => c.now.reserve > 0).map((c) => [`Holding amount${both ? `, ${short(c.name)}` : ''}`, -c.now.reserve])]} />
           <div className="fh-free"><span>Free to use</span><b style={{ color: free > 0 ? 'var(--success-ink)' : 'var(--danger-ink)' }}>{money(Math.max(0, free))}</b></div>
           {free < 0 && <Note tone="warn">{money(-free)} short of the GST and holding amounts to be kept aside.</Note>}
-          <p className="fh-sub" style={{ marginTop: 10 }}>{missing.length ? `Worked out from the entries here. The real bank balance of ${missing.map((c) => short(c.name)).join(' and ')} is not entered yet, so the money in the bank can be different.` : `Real bank balance entered on ${date(list.map((c) => c.balanceSetOn).sort()[0], true)}, with every entry since then.`} Change the holding amount in <Link className="fh-link" href="/dashboard/finance-hub/settings">Finance settings</Link>, under Minimum reserve.</p>
+          <p className="fh-sub" style={{ marginTop: 10 }}>{missing.length ? `Worked out from the entries here. The real bank balance of ${missing.map((c) => short(c.name)).join(' and ')} is not entered yet, so the money in the bank can be different.` : `Real bank balance entered on ${date(list.map((c) => c.balanceSetOn).sort()[0], true)}, with every entry since then.`}{!h.setup.readOnly && <> Change the holding amount in <Link className="fh-link" href="/dashboard/finance-hub/settings">Finance settings</Link>, under Minimum reserve.</>}</p>
         </div>
         <div className="fh-cash">
           <h2>Profit{both && ', both companies together'.replace('both', list.length > 2 ? 'all' : 'both')}</h2>

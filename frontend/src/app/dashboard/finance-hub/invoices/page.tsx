@@ -15,7 +15,7 @@ export default function Invoices() {
   const inv = (load.data || []).find((i: any) => i.invoiceId === openId);
   const pdf = async (i: any) => { try { saveBlob(await hubApi.invoicePdf(i.companyId, i.invoiceId)); } catch (e: any) { h.toast(e.message, 'err'); } };
   return (
-    <Page title="Income and invoices" sub="One invoice can take any number of payments" actions={<Link className="fh-btn pri" href="/dashboard/finance-hub/invoices/new">Add invoice</Link>} load={load}>
+    <Page title="Income and invoices" sub="One invoice can take any number of payments" actions={!h.setup.readOnly && <Link className="fh-btn pri" href="/dashboard/finance-hub/invoices/new">Add invoice</Link>} load={load}>
       <Receive all={load.data || []} after={after} />
       <Card>
         <div className="fh-head" style={{ alignItems: 'center', marginBottom: 14 }}><Seg label="Status" value={status} onChange={setStatus} options={[['ALL', 'All'], ['PENDING', 'Pending'], ['PARTIAL', 'Partial'], ['OVERDUE', 'Overdue'], ['PAID', 'Paid'], ['DRAFT', 'Draft']]} /><div className="fh-acts"><label className="fh-field"><input type="search" aria-label="Search invoices" placeholder="Invoice, client or project" value={q} onChange={(e) => setQ(e.target.value)} /></label><b>{counted.length} invoices, {money(total(counted, 'outstanding'))} outstanding{drafts > 0 && `, ${drafts} draft${drafts > 1 ? 's' : ''} not counted`}</b></div></div>
@@ -28,7 +28,7 @@ export default function Invoices() {
           {inv.posted && <Btn sm onClick={() => dlg.undo(`Remove ${inv.number} from the Finance Hub`, (reason) => hubApi.co(inv.companyId, `invoices/${inv.invoiceId}/remove`, { reason }), 'Its payments here go too. The CRM invoice itself does not change. Press Finance on it in the CRM to bring both back.')}>Remove</Btn>}</div></div>
         {draft(inv) && <Note tone="warn">This is a draft, so it is not counted in the accounts yet. Send it from the CRM&apos;s <Link className="fh-link" href="/dashboard/invoices">Invoices page</Link> and it is counted at once.</Note>}
         {inv.posted && <Table id={(r) => r.receiptId} rows={inv.receipts} empty="No payments yet." cols={[['Date', (r) => <>{date(r.date)}{r.status === 'REVERSED' && <small>Reversed</small>}</>], ['Reference', (r) => <>{r.reference || 'None'}<small>{r.method}</small></>], ['Received', (r) => amount(r.bankAmount), true], ['TDS', (r) => amount(r.tds), true], ['Charges and discount', (r) => amount(r.charges + r.discount + r.other), true], ['Settled', (r) => amount(r.settled), true], ['Proof', (r) => <Files cid={inv.companyId} type="RECEIPT" id={r.receiptId} add={r.status === 'POSTED'} />], ['', (r) => r.status === 'POSTED' && <Btn sm onClick={() => dlg.undo('Reverse this payment', (reason) => hubApi.co(inv.companyId, `receipts/${r.receiptId}/reverse`, { reason }), `${money(r.settled)} will become outstanding again.`)}>Reverse</Btn>]]} />}
-        {inv.outstanding > 0 && <><h2>Record a payment</h2><Payment key={inv.invoiceId + inv.outstanding} inv={inv} after={after} /></>}
+        {inv.outstanding > 0 && !h.setup.readOnly && <><h2>Record a payment</h2><Payment key={inv.invoiceId + inv.outstanding} inv={inv} after={after} /></>}
       </div>}</Modal>
       {dlg.node}
     </Page>

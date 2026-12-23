@@ -58,7 +58,7 @@ exports.setup = handle(async (req) => {
   // A new share counts from the start of the present split, unless profit since then is already distributed
   const shareFrom = (c, rule, last) => { const from = rule ? H.iso(rule.effectiveFrom) : c.startDate; if (!last || from > H.iso(last.upTo)) return from; const next = H.iso(new Date(last.upTo.getTime() + 86400000)); return next > H.today() ? next : H.today(); };
   return {
-    role: req.user.role, today: H.today(), otherCompanies: others.map((c) => ({ companyId: c.companyId, name: c.name })),
+    role: req.user.role, readOnly: !!req.user.hubOnly, today: H.today(), otherCompanies: (req.user.hubOnly ? [] : others).map((c) => ({ companyId: c.companyId, name: c.name })),
     companies: cos.map((c) => {
       const s = settings.find((x) => x.companyId === c.companyId), own = categories.filter((x) => x.companyId === c.companyId);
       const names = (kind) => { const mine = own.filter((x) => x.kind === kind), off = new Set(mine.filter((x) => !x.isActive).map((x) => x.name)); return [...new Set([...DEFAULT_CATEGORIES[kind], ...mine.map((x) => x.name)])].map((name) => ({ name, isActive: !off.has(name) })); };

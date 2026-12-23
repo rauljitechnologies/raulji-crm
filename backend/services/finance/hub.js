@@ -25,7 +25,7 @@ const inRange = (d, r) => { const x = iso(d); return x >= r.from && x <= r.to; }
 async function companiesFor(user, companyId, { others = false } = {}) {
   const inHub = { finSettings: { is: { OR: [{ inHub: true }, { startDate: { not: null } }] } } };
   const list = await prisma.company.findMany({
-    where: { deletedAt: null, status: 'ACTIVE', ...(others ? { NOT: inHub } : inHub), ...(user.role === 'SUPER_ADMIN' ? {} : { OR: [{ companyId: user.companyId || '' }, { members: { some: { userId: user.userId } } }] }) },
+    where: { deletedAt: null, status: 'ACTIVE', ...(others ? { NOT: inHub } : inHub), ...(user.role === 'SUPER_ADMIN' || user.hubOnly ? {} : { OR: [{ companyId: user.companyId || '' }, { members: { some: { userId: user.userId } } }] }) },
     select: { companyId: true, name: true, gst: true, finSettings: { select: { startDate: true, minReserve: true, reservePolicy: true, basis: true } } }, orderBy: { name: 'asc' },
   });
   const cos = list.map(({ finSettings: s, ...c }) => ({ ...c, startDate: iso(s?.startDate), basis: s?.basis || 'CASH' }));

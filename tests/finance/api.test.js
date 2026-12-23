@@ -388,6 +388,42 @@ test('the real bank balance can be entered, and later entries move on from it', 
   await ok(...set(start.now.bank)); c = await read(); assert.deepEqual({ ...c.now, memberProfit: {} }, { ...start.now, memberProfit: {} }); assert.equal(c.now.memberProfit[sm], 0);
 });
 
+test('a Finance Hub only login sees the whole hub, nothing else, and changes nothing', async () => {
+  const viewer = await prisma.user.create({ data: { name: 'viewer', email: 'viewer@test.local', password: 'x', role: 'SALES_REP', companyId: A } });
+  assert.equal((await call(viewer, 'GET', `/companies/${A}/leads`)).status, 200);
+  await no(403, /permission/i, viewer, 'GET', '/finance-hub/overview');
+  // the lock works at once, on the token the login already has
+  const lock = (role) => prisma.user.update({ where: { userId: viewer.userId }, data: { ...(role && { role }), permissions: { leads: true, hubOnly: true } } });
+  await lock();
+  const setup = await ok(viewer, 'GET', '/finance-hub/setup');
+  assert.deepEqual([setup.readOnly, setup.otherCompanies], [true, []]);
+  assert.ok([A, B].every((c) => setup.companies.some((x) => x.companyId === c)));
+  assert.ok(setup.members.every((m) => m.phone === undefined && m.email === undefined));
+  assert.deepEqual((await see('overview?companyId=ALL', viewer)).total, (await see('overview?companyId=ALL')).total);
+  for (const k of ['invoices', 'expenses', 'entries', 'tax', 'profit', 'reports', 'reports/profit-loss']) await see(k, viewer);
+  await ok(viewer, 'GET', `${co(B)}/attachments?entityType=EXPENSE&entityId=x`);
+  // every other route of the CRM, and everything that writes, is refused
+  const routes = require('../../backend/routes').stack.filter((l) => l.route).flatMap((l) => Object.keys(l.route.methods).map((m) => ({ m: m.toUpperCase(), path: l.route.path, guarded: l.route.stack.some((x) => x.handle === require('../../backend/middleware/auth').authenticate) }))).filter((r) => r.guarded);
+  assert.ok(routes.length > 100);
+  const count = async () => [await prisma.finJournal.count(), await prisma.finAudit.count(), await prisma.invoice.count(), await prisma.lead.count()], was = await count();
+  for (const role of ['SALES_REP', 'ADMIN']) {
+    await lock(role); let refused = 0;
+    for (const r of routes) {
+      if (r.m === 'GET' && (/finance-hub/.test(r.path) || r.path === '/auth/me')) continue;
+      const path = r.path.replace(':companyId', A).replace(/:\w+/g, 'x'), res = await call({ ...viewer, role }, r.m, path, r.m === 'GET' ? undefined : {});
+      assert.deepEqual([res.status, res.error?.code], [403, 'AUTH_006'], `${r.m} ${path}`); refused++;
+    }
+    assert.ok(refused > 100);
+  }
+  for (const path of [`/COMPANIES/${A}/LEADS`, `/companies/${A}/finance-hub/../leads`, `/companies/${A}/leads?x=/finance-hub/setup`]) assert.equal((await call(viewer, 'GET', path)).status, 403, path);
+  assert.deepEqual(await count(), was);
+  // saving the ordinary switches does not lift the lock
+  await ok(boss, 'PUT', `/companies/${A}/users/${viewer.userId}/permissions`, { permissions: { leads: true, invoices: true } });
+  assert.equal((await call(viewer, 'GET', `/companies/${A}/leads`)).status, 403);
+  await prisma.user.update({ where: { userId: viewer.userId }, data: { role: 'SALES_REP', permissions: {} } });
+  assert.equal((await call(viewer, 'GET', `/companies/${A}/leads`)).status, 200);
+});
+
 test('profit a member has already taken is not an expense', async () => {
   const read = async () => { const o = (await see(`overview?companyId=${B}`)).total; return [o.now.bank, o.period.expense, o.now.distributable, o.now.memberProfit[sm] || 0]; }, post = (b, who = boss) => [who, 'POST', `${co(B)}/drawings`, { memberId: sm, bankAccountId: bankB, amount: 400, date: '2026-08-10', ...b }];
   const start = await read();

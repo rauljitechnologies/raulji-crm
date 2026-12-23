@@ -83,6 +83,7 @@ const Blank = () => <fieldset className="fh-form" disabled style={{ opacity: 0.6
 export function Receive({ all, after, byInvoice }: { all: any[]; after: () => void; byInvoice?: boolean }) {
   const h = useHub(), [way, setWay] = useState(byInvoice ? 'INVOICE' : 'DIRECT'), [id, setId] = useState(''), live = all.filter((i) => canPick(i, h.company(i.companyId)) || i.posted), due = live.filter((i) => i.posted && i.outstanding > 0), fresh = live.filter((i) => !i.posted), paid = live.filter((i) => i.outstanding <= 0);
   const inv = live.find((i) => i.invoiceId === id), ready = inv && h.company(inv.companyId)?.startDate, name = (i: any) => <option key={i.invoiceId} value={i.invoiceId}>{i.number}, {i.client}</option>;
+  if (h.setup.readOnly) return null;
   return (
     <Card title="Receive payment" sub={way === 'DIRECT' ? 'Choose the company, then enter the amounts' : 'Choose the invoice, then enter the date and the amount that came in'} actions={!byInvoice && <Seg label="Payment is" value={way} onChange={setWay} options={[['DIRECT', DIRECT], ['INVOICE', 'By invoice number']]} />}>
       {way === 'DIRECT' ? <Direct after={after} /> : <div className="fh-grid">

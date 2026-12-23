@@ -17,6 +17,11 @@ export function getEffectivePerms(user: any): Record<string, boolean> {
   return { ...base, ...overrides };
 }
 
+// A login that may only look at the Finance Hub; the server refuses it everything else
+export function hubOnlyUser(): boolean {
+  try { return JSON.parse(localStorage.getItem('user') || '{}').permissions?.hubOnly === true; } catch { return false; }
+}
+
 export interface NavItem { href: string; label: string; key: string; perm: PermKey; }
 export interface NavSection { section: string; items: NavItem[]; }
 

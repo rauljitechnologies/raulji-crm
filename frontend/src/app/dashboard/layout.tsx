@@ -4,6 +4,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import Sidebar from '@/components/layout/Sidebar';
 import HubSidebar from '@/components/finance-hub/HubSidebar';
 import GoogleAnalytics from '@/components/GoogleAnalytics';
+import { hubOnlyUser } from '@/components/layout/nav';
 import { companyApi } from '@/lib/api';
 
 function HamburgerIcon() {
@@ -43,6 +44,8 @@ function GALoader() {
   );
 }
 
+const HUB = '/dashboard/finance-hub', FORMS = [`${HUB}/settings`, `${HUB}/invoices/new`];
+
 function CookieGuard() {
   const router = useRouter();
   useEffect(() => {
@@ -60,13 +63,18 @@ function CookieGuard() {
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // The Finance Hub sits behind the same login but has its own menu
-  const Menu = usePathname().startsWith('/dashboard/finance-hub') ? HubSidebar : Sidebar;
+  const path = usePathname(), router = useRouter(), Menu = path.startsWith(HUB) ? HubSidebar : Sidebar;
+  // Until the login is known nothing is drawn; a Finance Hub only login is always taken back there
+  const [only, setOnly] = useState<boolean | null>(null), away = !!only && (!(path === HUB || path.startsWith(HUB + '/')) || FORMS.includes(path));
+  useEffect(() => { setOnly(hubOnlyUser()); }, []);
+  useEffect(() => { if (away) router.replace(HUB); }, [away, router]);
   const closeSidebar = useCallback(() => setSidebarOpen(false), []);
 
+  if (only === null || away) return <div className="h-screen" style={{ background: 'var(--bg)' }}><CookieGuard /></div>;
   return (
     <div className="flex h-screen overflow-hidden" style={{ background: 'var(--bg)' }}>
       <CookieGuard />
-      <GALoader />
+      {!only && <GALoader />}
       <Menu mobileOpen={sidebarOpen} onMobileClose={closeSidebar} />
 
       {/* Mobile hamburger button — fixed over topbar area */}

@@ -25,7 +25,7 @@ export default function Entries() {
   };
   return (
     <Page title="Custom entries" sub="For anything that is not an invoice or an expense" load={load}>
-      {!co ? <NeedSetup /> : <form className="fh-grid" onSubmit={save}>
+      {h.setup.readOnly ? null : !co ? <NeedSetup /> : <form className="fh-grid" onSubmit={save}>
         <Card className="s8" title="Add entry"><div className="fh-form">
           <Seg label="Amount is" value={mode} onChange={setMode} options={[['AMOUNT', 'Fixed amount'], ['PERCENT', 'Percentage']]} />
           <Fields v={{ ...v, companyId: co.companyId }} set={(p) => (p.companyId ? (setCo(p.companyId), setV((o: any) => ({ ...o, bankAccountId: '' }))) : setV((o: any) => ({ ...o, ...p })))} fields={[

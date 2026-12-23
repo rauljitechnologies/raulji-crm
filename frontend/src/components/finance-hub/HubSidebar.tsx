@@ -3,7 +3,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { NavIcon, getEffectivePerms } from '@/components/layout/nav';
+import { NavIcon, getEffectivePerms, hubOnlyUser } from '@/components/layout/nav';
 import { UIIcons, useTheme } from '@/components/ui';
 
 const ROOT = '/dashboard/finance-hub';
@@ -20,10 +20,11 @@ const ITEMS: [string, string, React.ReactNode][] = [
 ];
 
 export default function HubSidebar({ mobileOpen, onMobileClose }: { mobileOpen: boolean; onMobileClose: () => void }) {
-  const path = usePathname(), [admin, setAdmin] = useState(false), { theme, toggle } = useTheme();
+  const path = usePathname(), [admin, setAdmin] = useState(false), [only, setOnly] = useState(false), { theme, toggle } = useTheme();
   useEffect(() => { try { const u = JSON.parse(localStorage.getItem('user') || '{}'); setAdmin(['SUPER_ADMIN', 'ADMIN'].includes(u.role) && !!getEffectivePerms(u).finance); } catch {} }, []);
+  useEffect(() => { setOnly(hubOnlyUser()); }, []);
   useEffect(() => { onMobileClose(); }, [path]); // eslint-disable-line react-hooks/exhaustive-deps
-  const items = admin ? ITEMS : [['/me', 'My profit share', ITEMS[5][2]] as [string, string, React.ReactNode]];
+  const items = only ? ITEMS.filter(([href]) => href !== '/settings') : admin ? ITEMS : [['/me', 'My profit share', ITEMS[5][2]] as [string, string, React.ReactNode]];
   return (
     <>
       {mobileOpen && <div className="fixed inset-0 z-40 md:hidden" style={{ background: 'rgba(11,17,32,0.55)' }} onClick={onMobileClose} />}
@@ -36,7 +37,7 @@ export default function HubSidebar({ mobileOpen, onMobileClose }: { mobileOpen: 
           {items.map(([href, text, icon]) => <Link key={href} href={ROOT + href} aria-current={(href ? path.startsWith(ROOT + href) : path === ROOT) ? 'page' : undefined}>{icon}{text}</Link>)}
         </nav>
         <div style={{ padding: 12, borderTop: '1px solid var(--border)' }}>
-          <Link href="/dashboard"><span style={{ transform: 'rotate(180deg)', display: 'flex' }}>{UIIcons.arrowRight(16)}</span>Back to CRM</Link>
+          {only ? <a href="/login" onClick={() => { localStorage.clear(); document.cookie = 'accessToken=; path=/; max-age=0'; }}><span style={{ transform: 'rotate(180deg)', display: 'flex' }}>{UIIcons.arrowRight(16)}</span>Log out</a> : <Link href="/dashboard"><span style={{ transform: 'rotate(180deg)', display: 'flex' }}>{UIIcons.arrowRight(16)}</span>Back to CRM</Link>}
           <button type="button" onClick={toggle} className="flex items-center gap-2" style={{ padding: '8px 13px', fontSize: 13, fontWeight: 600, color: 'var(--text-2)', background: 'none', border: 0, cursor: 'pointer' }}>{theme === 'dark' ? UIIcons.sun(15) : UIIcons.moon(15)}{theme === 'dark' ? 'Light mode' : 'Dark mode'}</button>
         </div>
       </aside>

@@ -57,7 +57,7 @@ function Sync() {
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
   }, [run]);
   const now = async () => { setBusy(true); try { await Promise.all([run(), h?.reload()]); } finally { setBusy(false); } };
-  return <><span className="fh-sub" style={{ whiteSpace: 'nowrap', color: failed ? 'var(--danger-ink)' : undefined }}>{failed ? 'Not updated, trying again' : at ? `Updated ${at.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', second: '2-digit' })}` : ''}</span><Btn onClick={now} busy={busy}>Sync</Btn></>;
+  return <><span className="fh-sub" style={{ whiteSpace: 'nowrap', color: failed ? 'var(--danger-ink)' : undefined }}>{failed ? 'Not updated, trying again' : at ? `Updated ${at.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', second: '2-digit' })}` : ''}</span><Btn view onClick={now} busy={busy}>Sync</Btn></>;
 }
 
 // Reads one Finance Hub address again whenever its filter changes; late answers are dropped
@@ -111,7 +111,9 @@ export function Filter({ children }: { children?: React.ReactNode }) {
 export function Card({ title, sub, actions, className = '', children }: any) {
   return <section className={`fh-card ${className}`}>{(title || actions) && <div className="fh-head"><div><h2>{title}</h2>{sub && <p className="fh-sub">{sub}</p>}</div>{actions && <div className="fh-acts">{actions}</div>}</div>}{children}</section>;
 }
-export function Btn({ pri, sm, busy, children, ...p }: any) {
+// A login that may only look gets no buttons, except those marked `view`, which change nothing
+export function Btn({ pri, sm, busy, view, children, ...p }: any) {
+  if (useHub()?.setup.readOnly && !view) return null;
   return <button type="button" {...p} disabled={busy || p.disabled} className={`fh-btn ${pri ? 'pri' : ''} ${sm ? 'sm' : ''}`}>{busy ? 'Saving…' : children}</button>;
 }
 export function Seg({ label: l, value, onChange, options }: { label: string; value: string; onChange: (v: string) => void; options: any[] }) {
@@ -199,11 +201,11 @@ export function saveBlob(blob: Blob, name?: string) {
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 export function Files({ cid, type, id, add: canAdd = true }: { cid: string; type: string; id: string; add?: boolean }) {
-  const { toast } = useHub(), [list, setList] = useState<any[] | null>(null);
+  const { toast, setup } = useHub(), [list, setList] = useState<any[] | null>(null);
   const load = useCallback(() => hubApi.coGet(cid, 'attachments', { entityType: type, entityId: id }).then(setList).catch(() => setList([])), [cid, type, id]);
   useEffect(() => { load(); }, [load]);
   return <span className="fh-acts" style={{ gap: 8 }}>{list?.map((f) => <button key={f.attachmentId} type="button" className="fh-link" onClick={async () => { try { saveBlob(await hubApi.proofFile(cid, f.attachmentId)); } catch (e: any) { toast(e.message, 'err'); } }}>{f.fileName}</button>)}
-    {canAdd && <label className="fh-btn sm">Add file<input type="file" hidden accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; await attach(cid, type, id, f, toast); load(); }} /></label>}</span>;
+    {canAdd && !setup.readOnly && <label className="fh-btn sm">Add file<input type="file" hidden accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; await attach(cid, type, id, f, toast); load(); }} /></label>}</span>;
 }
 // Company picker for forms: only companies whose accounts are set up
 export function useFormCompany() {

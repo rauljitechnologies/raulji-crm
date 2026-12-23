@@ -44,7 +44,7 @@ export default function Expenses() {
   ].sort((a, b) => b.date.localeCompare(a.date));
   return (
     <Page title="Expenses" sub="Choose the company, what the money was for, and the amount" load={load}>
-      {!co ? <NeedSetup /> : <Card title="Add expense"><form className="fh-form" onSubmit={save}>
+      {h.setup.readOnly ? null : !co ? <NeedSetup /> : <Card title="Add expense"><form className="fh-form" onSubmit={save}>
         <Fields v={{ ...v, companyId: co.companyId }} set={set} fields={[
           { k: 'companyId', label: 'Company', type: 'select', options },
           { k: 'what', label: 'Expense for', type: 'select', options: [['', 'Choose'], { label: 'Expense', group: cats.map((c: string) => [`E:${c}`, label(c)]) }, { label: 'Profit taken by a member', group: people.map((m: any) => [`M:${m.memberId}`, m.name]) }, { label: 'Not in the list', group: [[NEW, 'Add new type']] }] },
