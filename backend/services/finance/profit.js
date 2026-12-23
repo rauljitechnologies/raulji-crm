@@ -202,6 +202,24 @@ async function payWithdrawal(companyId, withdrawalId, { date, reference }, userI
   });
 }
 
+// Money a member has already taken from their profit, recorded in one step. It may be
+// more than what is distributed so far: the next distribution then makes up for it.
+async function recordDrawing(companyId, b, by) {
+  const amount = positive(b.amount, 'Amount'), date = day(b.date, 'Date'), comment = String(b.comment || '').trim().slice(0, 500) || null;
+  return withCompany(companyId, async (tx) => {
+    const m = need(await tx.finMember.findFirst({ where: { memberId: String(b.memberId), isActive: true } }), 'Member not found.');
+    if (by.role !== 'SUPER_ADMIN' && m.userId && m.userId === by.userId) throw new FinanceError('Ask another admin to record money you took yourself.', 'FORBIDDEN');
+    const bank = need(await tx.finBankAccount.findFirst({ where: { bankAccountId: String(b.bankAccountId), companyId, isActive: true } }), 'Bank account not found.');
+    const { short } = await checkWithdrawal(tx, { companyId, memberId: m.memberId, kind: 'PROFIT', amount: rupees(amount) }), { reservePolicy } = await settingsFor(tx, companyId);
+    if (short && reservePolicy === 'BLOCK') throw new FinanceError(`This is ${show(short)} more than the safe balance, and the company blocks that.`, 'RESERVE');
+    if (short && reservePolicy === 'APPROVAL' && !comment) throw new FinanceError(`This is ${show(short)} more than the safe balance. Write a comment to record it.`, 'RESERVE');
+    const w = await tx.finWithdrawal.create({ data: { companyId, memberId: m.memberId, bankAccountId: bank.bankAccountId, kind: 'PROFIT', amount: rupees(amount), status: 'PAID', paidOn: date, reference: comment, overrideReason: short ? comment : null, requestedByUserId: by.userId || null, approvedByUserId: by.userId || null } });
+    await post(tx, { companyId, date, kind: 'WITHDRAWAL', sourceType: 'WITHDRAWAL', sourceId: w.withdrawalId, memo: comment || `Profit taken by ${m.name}`, userId: by.userId, lines: [dr('MEMBER_PROFIT', amount, { memberId: m.memberId }), cr('BANK', amount, { bankAccountId: bank.bankAccountId })] });
+    await audit(tx, { companyId, userId: by.userId, action: 'PAY', entity: 'WITHDRAWAL', entityId: w.withdrawalId, after: { amount: rupees(amount), short: rupees(short) }, reason: comment });
+    return w;
+  });
+}
+
 async function reverseWithdrawal(companyId, withdrawalId, { date, reason }, userId) {
   need(reason, 'A reason is required.');
   return withCompany(companyId, async (tx) => {
@@ -213,4 +231,4 @@ async function reverseWithdrawal(companyId, withdrawalId, { date, reason }, user
   });
 }
 
-module.exports = { NEWEST_SPLIT, position, setShares, addMember, contact, previewDistribution, distribute, reverseDistribution, requestWithdrawal, approveWithdrawal, rejectWithdrawal, payWithdrawal, reverseWithdrawal };
+module.exports = { NEWEST_SPLIT, position, setShares, addMember, contact, previewDistribution, distribute, reverseDistribution, requestWithdrawal, approveWithdrawal, rejectWithdrawal, payWithdrawal, recordDrawing, reverseWithdrawal };

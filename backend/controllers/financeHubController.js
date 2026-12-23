@@ -38,8 +38,8 @@ exports.bank = handle((req) => H.bank(req.user, req.query));
 exports.invoices = handle(async (req) => H.invoices(await H.companiesFor(req.user, req.query.companyId), req.query, { all: true }));
 exports.expenses = handle(async (req) => {
   const cos = await H.companiesFor(req.user, req.query.companyId), r = H.range(req.query);
-  const [rows, all] = await Promise.all([H.expenses(cos, r, { category: req.query.category }), H.members(cos, await H.positions(cos, r))]);
-  return { range: r, expenses: rows, reimbursements: all.members.filter((m) => m.reimbursementDue > 0).map((m) => ({ memberId: m.memberId, name: m.name, amount: m.reimbursementDue })) };
+  const [rows, all, paid] = await Promise.all([H.expenses(cos, r, { category: req.query.category }), H.members(cos, await H.positions(cos, r)), H.withdrawals(cos, { r })]);
+  return { range: r, expenses: rows, taken: paid.filter((w) => w.kind === 'PROFIT' && w.status === 'PAID'), reimbursements: all.members.filter((m) => m.reimbursementDue > 0).map((m) => ({ memberId: m.memberId, name: m.name, amount: m.reimbursementDue })) };
 });
 exports.entries = handle(async (req) => H.entries(await H.companiesFor(req.user, req.query.companyId), H.range(req.query)));
 
@@ -135,6 +135,7 @@ exports.previewDistribution = handle(async (req, c) => { const p = await F.previ
 exports.distribute = handle(async (req, c, u) => { superOnly(req); await F.distribute(c, req.body, u); });
 exports.reverseDistribution = handle(async (req, c, u) => { superOnly(req); await F.reverseDistribution(c, req.params.id, back(req), u); });
 exports.requestWithdrawal = handle(async (req, c, u) => { const w = await F.requestWithdrawal(c, req.body, u); return { withdrawalId: w.withdrawalId, short: w.short / 100 }; });
+exports.recordDrawing = handle(async (req, c) => ({ withdrawalId: (await F.recordDrawing(c, req.body, req.user)).withdrawalId }));
 exports.withdrawalAction = handle(async (req, c, u) => {
   const { id, action } = req.params, who = { userId: u, role: req.user.role };
   const run = { approve: () => F.approveWithdrawal(c, id, req.body, who), reject: () => F.rejectWithdrawal(c, id, req.body, u), pay: () => F.payWithdrawal(c, id, req.body, u), reverse: () => { superOnly(req); return F.reverseWithdrawal(c, id, back(req), u); } };

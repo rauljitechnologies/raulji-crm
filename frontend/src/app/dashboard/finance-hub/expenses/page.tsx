@@ -1,55 +1,52 @@
 'use client';
-import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { hubApi } from '@/lib/api';
-import { Btn, Card, Fields, Files, NeedSetup, Note, Page, Rows, Seg, Table, Tag, amount, attach, customFields, customValues, date, label, money, moneyIn, short, total, useDialog, useFormCompany, useHub, useLoad } from '@/components/finance-hub/kit';
+import { Btn, Card, Fields, NeedSetup, Note, Page, Table, amount, customFields, customValues, date, label, money, moneyIn, short, total, useDialog, useFormCompany, useHub, useLoad } from '@/components/finance-hub/kit';
 
-const EMPTY = { description: '', vendor: '', vendorInvoiceNo: '', amount: '', gstPercent: '', itc: 'NO', reference: '', dueDate: '', notes: '', file: null };
+const EMPTY = { what: '', newType: '', amount: '', comment: '' }, NEW = 'NEW';
 
+// `what` is an expense type (E:SALARY), a member who took their profit (M:<id>), or NEW
 export default function Expenses() {
   const h = useHub(), load = useLoad('expenses', h.filter), after = load.reload, dlg = useDialog(after), { co, setCo, options } = useFormCompany();
-  const cats = (co?.categories.EXPENSE || []).filter((c: any) => c.isActive).map((c: any) => [c.name, label(c.name)]);
-  const [v, setV] = useState<any>({ ...EMPTY, date: h.setup.today }), [by, setBy] = useState('CO'), [busy, setBusy] = useState(false), [error, setError] = useState('');
-  const people = h.setup.members.filter((m: any) => m.isActive), who = people.find((m: any) => m.memberId === by);
-  const base = Math.round((Number(v.amount) || 0) * 100), gst = Math.round(base * (Number(v.gstPercent) || 0) / 100), bill = (base + gst) / 100, itc = v.itc === 'YES' ? gst / 100 : 0;
+  const [v, setV] = useState<any>({ ...EMPTY, date: h.setup.today }), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const cats = (co?.categories.EXPENSE || []).filter((c: any) => c.isActive).map((c: any) => c.name).sort((a: string, b: string) => Number(b === 'SALARY') - Number(a === 'SALARY'));
+  const active = h.setup.members.filter((m: any) => m.isActive), sharing = active.filter((m: any) => co?.shares.some((s: any) => s.memberId === m.memberId && s.percent > 0)), people = sharing.length ? sharing : active;
+  const who = people.find((m: any) => v.what === `M:${m.memberId}`), adding = v.what === NEW, known = who || adding || cats.some((c: string) => v.what === `E:${c}`);
+  const set = (p: any) => { setError(''); if (p.companyId) { setCo(p.companyId); setV((o: any) => ({ ...o, what: '' })); } else setV((o: any) => ({ ...o, ...p })); };
   const save = async (e: React.FormEvent) => {
-    e.preventDefault(); if (busy) return; setBusy(true); setError('');
+    e.preventDefault(); if (busy || !known) return; setBusy(true); setError('');
     try {
-      const { file, itc: _, ...b } = v, r = await hubApi.co(co.companyId, 'expenses', { ...b, itcEligible: v.itc === 'YES', customValues: customValues(v), bankAccountId: by === 'CO' ? moneyIn(co) : undefined, paidByMemberId: who?.memberId });
-      await attach(co.companyId, 'EXPENSE', r.expenseId, file, h.toast); h.toast('Expense saved.'); setV({ ...EMPTY, date: v.date, category: v.category }); after();
+      const comment = v.comment.trim();
+      if (who) await hubApi.co(co.companyId, 'drawings', { memberId: who.memberId, bankAccountId: moneyIn(co), amount: v.amount, date: v.date, comment });
+      else {
+        const category = adding ? v.newType.trim() : v.what.slice(2);
+        if (adding) await hubApi.co(co.companyId, 'categories', { kind: 'EXPENSE', name: category, isActive: true }, 'PUT');
+        await hubApi.co(co.companyId, 'expenses', { category, description: comment || label(category), amount: v.amount, date: v.date, bankAccountId: moneyIn(co), customValues: customValues(v) });
+        if (adding) h.reload();
+      }
+      h.toast(who ? `Recorded for ${who.name}.` : 'Expense saved.'); setV({ ...EMPTY, date: v.date }); after();
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   };
-  const settle = (e: any) => {
-    const c = h.company(e.companyId), payers = [[`B:${moneyIn(c)}`, 'Company'], ...people.map((m: any) => [`M:${m.memberId}`, m.name])];
-    dlg.open({ title: 'Pay this bill', start: { who: payers[0]?.[0], paidOn: h.setup.today }, button: 'Mark paid',
-      fields: [{ k: 'who', label: 'Paid by', type: 'select', options: payers }, { k: 'paidOn', label: 'Payment date', type: 'date' }],
-      text: (x) => <Rows rows={[[e.description, e.total], x.who?.[0] === 'M' && ['Added to pending reimbursement', e.total, true]]} />,
-      run: (x) => hubApi.co(e.companyId, `expenses/${e.expenseId}/pay`, { paidOn: x.paidOn, [x.who?.[0] === 'M' ? 'paidByMemberId' : 'bankAccountId']: x.who?.slice(2) || undefined }) });
-  };
-  const rows = (load.data?.expenses || []).filter((e: any) => e.posted), cat = useMemo(() => [...rows.reduce((m: Map<string, number>, e: any) => m.set(e.category, (m.get(e.category) || 0) + e.cost), new Map())].sort((a: any, b: any) => b[1] - a[1]), [load.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const spent = (load.data?.expenses || []).filter((e: any) => e.posted), taken = load.data?.taken || [];
+  const rows = [
+    ...spent.map((e: any) => ({ id: e.expenseId, date: e.date, type: label(e.category), comment: e.description === label(e.category) ? '' : e.description, company: e.company, amount: e.total, undo: () => dlg.undo('Reverse this expense', (reason) => hubApi.co(e.companyId, `expenses/${e.expenseId}/reverse`, { reason }), `${label(e.category)}, ${money(e.total)}, will be taken out of the accounts.`) })),
+    ...taken.map((w: any) => ({ id: w.withdrawalId, date: w.paidOn, type: `Profit taken by ${w.member}`, comment: w.reference || '', company: w.company, amount: w.amount, undo: h.superAdmin && (() => dlg.undo('Reverse this amount', (reason) => hubApi.co(w.companyId, `withdrawals/${w.withdrawalId}/reverse`, { reason }), `${money(w.amount)} taken by ${w.member} will be put back in the accounts.`)) })),
+  ].sort((a, b) => b.date.localeCompare(a.date));
   return (
-    <Page title="Expenses" sub="Pick who paid, and reimbursements take care of themselves" load={load}>
-      {!co ? <NeedSetup /> : <form className="fh-grid" onSubmit={save}>
-        <Card className="s8" title="Add expense"><div className="fh-form">
-          <Fields v={{ ...v, companyId: co.companyId }} set={(p) => (p.companyId ? setCo(p.companyId) : setV((o: any) => ({ ...o, ...p })))} fields={[
-            { k: 'companyId', label: 'Company', type: 'select', options }, { k: 'category', label: 'Category', type: 'select', options: [['', 'Choose'], ...cats] }, { k: 'description', label: 'Description' }, { k: 'vendor', label: 'Vendor', optional: true }, { k: 'vendorInvoiceNo', label: 'Vendor invoice number', optional: true }, { k: 'date', label: 'Expense date', type: 'date' }, { k: 'amount', label: 'Base amount', type: 'number' }, { k: 'gstPercent', label: 'GST rate %', type: 'number', optional: true, placeholder: '0', list: co.gstRates.map(String) }, { k: 'itc', label: 'Input credit', type: 'select', options: [['NO', 'Not eligible'], ['YES', 'Eligible']], hide: !gst },
-            { k: 'method', label: 'Payment method', type: 'select', options: co.paymentMethods, hide: by === 'LATER' }, { k: 'dueDate', label: 'Due date', type: 'date', optional: true, hide: by !== 'LATER' }, { k: 'reference', label: 'Reference', optional: true }, { k: 'file', label: 'Receipt', type: 'file', optional: true }, ...customFields(co, 'EXPENSE'), { k: 'notes', label: 'Notes', type: 'area', optional: true }]} />
-          <div className="fh-field"><span>Paid by</span><div><Seg label="Paid by" value={by} onChange={setBy} options={[['CO', 'Company'], ...people.map((m: any) => [m.memberId, m.name]), ['LATER', 'Not paid yet']]} /></div></div>
-        </div></Card>
-        <Card className="s4" title="What this will record"><div className="fh-form">
-          <Rows rows={[['Total bill', bill], ['GST input credit', itc], ['Reduces profit by', Math.round((bill - itc) * 100) / 100, true], ['Paid by the company now', by === 'CO' ? bill : 0], who && [`Owed to ${who.name}`, bill], by === 'LATER' && ['Pending bill', bill]]} />
-          {who && bill > 0 && <Note tone="good">{who.name} paid personally. {money(bill)} is added to pending reimbursements, and the expense is counted once.</Note>}
-          {error && <Note tone="bad">{error}</Note>}
-          <div><Btn pri type="submit" busy={busy} disabled={!base}>Save expense</Btn></div>
-        </div></Card>
-      </form>}
-      <div className="fh-grid">
-        <Card className="s8" title="Expenses" sub={`${money(total(rows, 'base'))} before GST`}><Table id={(e) => e.expenseId} rows={rows} empty="No expenses in this period." foot={['Total', '', '', money(total(rows, 'base')), money(total(rows, 'itc')), '', '']} cols={[['Date', (e) => date(e.date)], ['Expense', (e) => <>{e.description}<small>{[label(e.category), e.vendor, h.companyId === 'ALL' && short(e.company)].filter(Boolean).join(', ')}</small></>], ['Paid by', (e) => (e.status === 'PENDING' ? <Tag s="PENDING" /> : e.paidBy)], ['Base', (e) => amount(e.base), true], ['GST credit', (e) => (e.itc ? amount(e.itc) : 'None'), true], ['Receipt', (e) => <Files cid={e.companyId} type="EXPENSE" id={e.expenseId} />], ['', (e) => <span className="fh-acts">{e.status === 'PENDING' && <Btn sm pri onClick={() => settle(e)}>Pay</Btn>}<Btn sm onClick={() => dlg.undo('Reverse this expense', (reason) => hubApi.co(e.companyId, `expenses/${e.expenseId}/reverse`, { reason }), `${e.description}, ${money(e.total)}, will be taken out of the accounts.`)}>Reverse</Btn></span>]]} /></Card>
-        <div className="s4" style={{ display: 'grid', gap: 20 }}>
-          <Card title="By category" sub={money(cat.reduce((a, c: any) => a + c[1], 0))}>{cat.length ? cat.map(([n, x]: any) => <div key={n} style={{ marginBottom: 12 }}><div className="flex justify-between"><span>{label(n)}</span><b>{money(Math.round(x * 100) / 100)}</b></div><div style={{ height: 10, marginTop: 5, borderRadius: '0 4px 4px 0', width: `${x / (cat[0] as any)[1] * 100}%`, background: 'var(--chart-1)' }} /></div>) : <div className="fh-empty">Nothing in this period.</div>}</Card>
-          <Card title="Pending reimbursements">{load.data?.reimbursements.length ? <Rows rows={[...load.data.reimbursements.map((m: any) => [m.name, m.amount]), ['Total owed', total(load.data.reimbursements, 'amount'), true]]} /> : <div className="fh-empty">Nobody is owed money.</div>}{!!load.data?.reimbursements.length && <Link className="fh-btn" href="/dashboard/finance-hub/profit">Pay back a member</Link>}</Card>
-        </div>
-      </div>
+    <Page title="Expenses" sub="Choose the company, what the money was for, and the amount" load={load}>
+      {!co ? <NeedSetup /> : <Card title="Add expense"><form className="fh-form" onSubmit={save}>
+        <Fields v={{ ...v, companyId: co.companyId }} set={set} fields={[
+          { k: 'companyId', label: 'Company', type: 'select', options },
+          { k: 'what', label: 'Expense for', type: 'select', options: [['', 'Choose'], { label: 'Expense', group: cats.map((c: string) => [`E:${c}`, label(c)]) }, { label: 'Profit taken by a member', group: people.map((m: any) => [`M:${m.memberId}`, m.name]) }, { label: 'Not in the list', group: [[NEW, 'Add new type']] }] },
+          { k: 'newType', label: 'New type name', hide: !adding }, { k: 'amount', label: 'Amount', type: 'number', placeholder: '0' }, { k: 'date', label: 'Date', type: 'date' },
+          ...(who ? [] : customFields(co, 'EXPENSE')), { k: 'comment', label: 'Comment', type: 'area', optional: true, placeholder: 'Optional' }]} />
+        {who && <Note>This is {who.name}&apos;s own profit, not a company expense. The company&apos;s profit stays the same, and it is taken off what {who.name} is owed.</Note>}
+        {error && <Note tone="bad">{error}</Note>}
+        <div><Btn pri type="submit" busy={busy} disabled={!known || !(Number(v.amount) > 0) || (adding && !v.newType.trim())}>Save</Btn></div>
+      </form></Card>}
+      <Card title="Expenses" sub={`Expenses ${money(total(spent, 'total'))}${taken.length ? `, profit taken by members ${money(total(taken, 'amount'))}` : ''}`}>
+        <Table id={(r) => r.id} rows={rows} empty="Nothing in this period." cols={[['Date', (r) => date(r.date)], ['For', (r) => <>{r.type}{r.comment && <small>{r.comment}</small>}</>], ['Company', (r) => short(r.company)], ['Amount', (r) => amount(r.amount), true], ['', (r) => r.undo && <Btn sm onClick={r.undo}>Reverse</Btn>]]} />
+      </Card>
       {dlg.node}
     </Page>
   );

@@ -303,6 +303,23 @@ test('assigning an invoice to Finance counts it, and taking it back undoes that'
   assert.deepEqual([await state(old), await state(dead)], ['NO', 'NO']);
 });
 
+test('profit a member has already taken is not an expense', async () => {
+  const read = async () => { const o = (await see(`overview?companyId=${B}`)).total; return [o.now.bank, o.period.expense, o.now.distributable, o.now.memberProfit[sm] || 0]; }, post = (b, who = boss) => [who, 'POST', `${co(B)}/drawings`, { memberId: sm, bankAccountId: bankB, amount: 400, date: '2026-08-10', ...b }];
+  const start = await read();
+  await no(400, /Write a comment/, ...post());
+  await no(400, /Amount/, ...post({ amount: 0, comment: 'x' }));
+  await no(400, /before the accounts start/, ...post({ date: '2026-01-01', comment: 'x' }));
+  await no(403, /another admin/, admin, 'POST', `${co(A)}/drawings`, { memberId: ym, bankAccountId: bank, amount: 5, date: '2026-08-10', comment: 'x' });
+  assert.deepEqual(await read(), start);
+  const { withdrawalId } = await ok(...post({ comment: 'Advance' }));
+  assert.deepEqual(await read(), [start[0] - 400, start[1], start[2], start[3] - 400]);
+  const e = await see(`expenses?companyId=${B}`);
+  assert.deepEqual([e.taken.map((w) => [w.member, w.amount, w.reference, w.paidOn]), e.expenses.length], [[['Api Sagar', 400, 'Advance', '2026-08-10']], 0]);
+  await ok(boss, 'POST', `${co(B)}/withdrawals/${withdrawalId}/reverse`, { reason: 'Test', date: '2026-08-10' });
+  assert.deepEqual(await read(), start);
+  assert.equal((await see(`expenses?companyId=${B}`)).taken.length, 0);
+});
+
 test('CSV text cannot start a formula', async () => {
   await ok(boss, 'POST', `${co(B)}/invoices/${await crmInvoice(boss, B, { clientName: '=HYPERLINK("x")', amount: 100, gstPercent: 0, invoiceDate: '2026-07-01', dueDate: '2026-07-31' })}/import`, {});
   const csv = (await call(boss, 'GET', `/finance-hub/reports/client-billing?${Q}&format=csv`)).file.toString('utf8');

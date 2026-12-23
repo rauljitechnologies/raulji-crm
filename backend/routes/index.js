@@ -224,6 +224,7 @@ router.post(`${FH}/shares`,                      ...authAdmin, hub.setShares);
 router.get( `${FH}/distributions/preview`,       ...authAdmin, hub.previewDistribution);
 router.post(`${FH}/distributions`,               ...authAdmin, hub.distribute);
 router.post(`${FH}/distributions/:id/reverse`,   ...authAdmin, hub.reverseDistribution);
+router.post(`${FH}/drawings`,                    ...authAdmin, hub.recordDrawing);
 router.post(`${FH}/withdrawals`,                 ...authAdmin, hub.requestWithdrawal);
 router.post(`${FH}/withdrawals/:id/:action`,     ...authAdmin, hub.withdrawalAction);
 router.put( `${FH}/settings`,                    ...authAdmin, hub.saveSettings);
