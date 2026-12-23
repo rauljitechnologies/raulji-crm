@@ -394,13 +394,13 @@ model BackupLog {
   label           String
   status          String    @default("RUNNING")
   trigger         String    @default("SCHEDULED")
-  db_file         String?
-  code_file       String?
-  db_size_bytes   Int?
-  code_size_bytes Int?
-  drive_folder    String?
+  dbFile          String?   @map("db_file")
+  codeFile        String?   @map("code_file")
+  dbSizeBytes     Int?      @map("db_size_bytes")
+  codeSizeBytes   Int?      @map("code_size_bytes")
+  driveFolder     String?   @map("drive_folder")
   error           String?
-  completed_at    DateTime?
+  completedAt     DateTime? @map("completed_at")
   createdAt       DateTime  @default(now()) @map("created_at")
 
   @@index([createdAt])
