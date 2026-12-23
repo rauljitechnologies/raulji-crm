@@ -11,9 +11,9 @@ export default function Overview() {
   const b = d?.billing;
   const totals: [string, number, string][] = d?.total ? [
     ['Invoice Grand Total', b.billed, 'From the CRM invoices'], ['Invoice Sub Total', b.taxable, 'From the CRM invoices'], ['Invoice GST Total', b.gst, 'From the CRM invoices'],
-    ['Payment Received Total', b.received, 'From the payments entered below'], ['GST in Payment Received', b.gstCollected, 'Part of the payment received'], ['TDS Cut Total', d.tds.deducted, 'From the payments entered below'],
+    ['Payment Received Total', b.received, 'From the payments entered below'], ['GST in Payment Received', b.gstCollected, 'Part of the payment received'], ['TDS Deducted by Client', d.tds.deducted, 'From the payments entered below'],
   ] : [];
-  const paid = (bills.data || []).filter((i: any) => i.posted).flatMap((i: any) => i.receipts.filter((r: any) => r.status === 'POSTED' && r.date >= h.range.from && r.date <= h.range.to).map((r: any) => ({ ...r, inv: i }))).sort((x: any, y: any) => y.date.localeCompare(x.date));
+  const paid = (bills.data || []).filter((i: any) => i.posted).flatMap((i: any) => i.receipts.filter((r: any) => r.status === 'POSTED' && r.date >= h.range.from && r.date <= h.range.to).map((r: any) => ({ ...r, gst: Math.round((r.settled - r.taxablePart) * 100) / 100, inv: i }))).reverse().sort((x: any, y: any) => y.date.localeCompare(x.date));
   return (
     <Page title="Finance overview" sub={`${date(h.range.from, true)} to ${date(h.range.to, true)}`} load={load}>
       {!!totals.length && <>
@@ -25,7 +25,7 @@ export default function Overview() {
         </Card>
         {bills.data && <Receive all={bills.data} after={after} byInvoice />}
         <Card title="Payments entered">
-          <Table id={(r) => r.receiptId} rows={paid} empty="No payments entered yet." foot={paid.length ? ['Total', '', money(total(paid, 'bankAmount')), money(total(paid, 'tds')), ''] : undefined} cols={[['Date', (r) => date(r.date)], ['Invoice', (r) => <>{r.inv.number}<small>{r.inv.client}</small></>], ['Received', (r) => amount(r.bankAmount), true], ['TDS', (r) => amount(r.tds), true],
+          <Table id={(r) => r.receiptId} rows={paid} empty="No payments entered yet." foot={paid.length ? ['Total', '', money(total(paid, 'bankAmount')), money(total(paid, 'gst')), money(total(paid, 'tds')), ''] : undefined} cols={[['Date', (r) => date(r.date)], ['Invoice', (r) => <>{r.inv.number}<small>{r.inv.client}</small></>], ['Received', (r) => amount(r.bankAmount), true], ['GST in it', (r) => amount(r.gst), true], ['TDS by client', (r) => amount(r.tds), true],
             ['', (r) => <Btn sm onClick={() => dlg.undo('Reverse this payment', (reason) => hubApi.co(r.inv.companyId, `receipts/${r.receiptId}/reverse`, { reason, date: r.date }), `${money(r.bankAmount)} received on ${r.inv.number} will be taken out of the accounts.`)}>Reverse</Btn>]]} />
         </Card>
         {dlg.node}

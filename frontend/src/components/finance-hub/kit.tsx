@@ -134,10 +134,10 @@ export function Table({ cols, rows, foot, empty = 'Nothing here yet.', id }: { c
 export const amount = (v: number) => <span className={v < 0 ? 'fh-neg' : ''}>{money(v)}</span>;
 
 // ── Forms ────────────────────────────────────────────────────
-export type Field = { k: string; label: string; type?: 'text' | 'number' | 'date' | 'select' | 'file' | 'area' | 'tel' | 'email'; options?: any[]; hint?: string; wide?: boolean; optional?: boolean; placeholder?: string; list?: string[]; hide?: boolean };
+export type Field = { k: string; label: string; type?: 'text' | 'number' | 'date' | 'select' | 'file' | 'area' | 'tel' | 'email'; options?: any[]; hint?: string; wide?: boolean; optional?: boolean; placeholder?: string; list?: string[]; hide?: boolean; readOnly?: boolean };
 export function Fields({ fields, v, set }: { fields: Field[]; v: any; set: (patch: any) => void }) {
   return <div className="fh-fields">{fields.filter((f) => !f.hide).map((f) => {
-    const p: any = { value: v[f.k] ?? '', required: !f.optional, placeholder: f.placeholder, onChange: (e: any) => set({ [f.k]: e.target.value }) };
+    const p: any = { value: v[f.k] ?? '', required: !f.optional, readOnly: f.readOnly, placeholder: f.placeholder, onChange: (e: any) => set({ [f.k]: e.target.value }) };
     return <label key={f.k} className={`fh-field ${f.wide || f.type === 'area' ? 'wide' : ''}`}><span>{f.label}</span>
       {f.type === 'select' ? <select {...p}>{f.options!.map((o) => (Array.isArray(o?.group) ? !!o.group.length && <optgroup key={o.label} label={o.label}>{o.group.map(([k, t]: string[]) => <option key={k} value={k}>{t}</option>)}</optgroup> : Array.isArray(o) ? <option key={o[0]} value={o[0]}>{o[1]}</option> : <option key={o} value={o}>{label(o)}</option>))}</select>
         : f.type === 'area' ? <textarea rows={2} {...p} /> : f.type === 'file' ? <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={(e) => set({ [f.k]: e.target.files?.[0] || null })} />

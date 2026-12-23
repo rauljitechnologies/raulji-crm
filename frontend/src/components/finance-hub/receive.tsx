@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { hubApi } from '@/lib/api';
-import { Btn, Card, Fields, Note, Rows, Seg, attach, canPick, money, moneyIn, short, useFormCompany, useHub } from '@/components/finance-hub/kit';
+import { Btn, Card, Fields, Note, Rows, Seg, attach, canPick, money, moneyIn, short, total, useFormCompany, useHub } from '@/components/finance-hub/kit';
 
 const NONE = { bankAmount: '', tdsAmount: '', bankCharges: '', discount: '', otherDeductions: '', reference: '', notes: '', file: null };
 
@@ -11,6 +11,9 @@ export function Payment({ inv, after }: { inv: any; after: () => void }) {
   const h = useHub(), co = h.company(inv.companyId), sections = co.tdsSections, first = { ...NONE, date: h.setup.today, bankAccountId: moneyIn(co), method: co.paymentMethods[0], tdsSection: sections[0]?.name };
   const [v, setV] = useState<any>(first), [more, setMore] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const n = (k: string) => Math.round((Number(v[k]) || 0) * 100), settled = (n('bankAmount') + n('tdsAmount') + n('bankCharges') + n('discount') + n('otherDeductions')) / 100, left = Math.round((inv.outstanding - settled) * 100) / 100;
+  // The GST part, worked out the way the server posts it, so part payments add up to the bill's GST
+  const live = inv.receipts.filter((r: any) => r.status === 'POSTED'), p = (x: number) => Math.round(x * 100), now = p(settled), before = p(total(live, 'settled'));
+  const gst = now > 0 && left >= 0 ? (now - (Math.round(p(inv.taxable) * (before + now) / p(inv.total)) - p(total(live, 'taxablePart')))) / 100 : 0;
   const twin = v.reference && inv.receipts.some((r: any) => r.status === 'POSTED' && r.reference?.toLowerCase() === v.reference.trim().toLowerCase());
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); if (busy) return; setBusy(true); setError('');
@@ -23,8 +26,8 @@ export function Payment({ inv, after }: { inv: any; after: () => void }) {
   const num = (k: string, label: string) => ({ k, label, type: 'number' as const, optional: true, placeholder: '0' });
   return (
     <form className="fh-form" onSubmit={save}>
-      <Fields v={v} set={(p) => setV((o: any) => ({ ...o, ...p }))} fields={[{ k: 'date', label: 'Payment date', type: 'date' }, num('bankAmount', 'Amount received'), num('tdsAmount', 'TDS cut, if any'), { k: 'method', label: 'Method', type: 'select', options: co.paymentMethods }, { k: 'reference', label: 'Transaction reference', optional: true }, { k: 'tdsSection', label: 'TDS section', type: 'select', options: sections.map((s: any) => [s.name, `${s.name}, ${s.rate}%`]), hide: !n('tdsAmount') }, ...(more ? [num('bankCharges', 'Bank charges'), num('discount', 'Discount or settlement'), num('otherDeductions', 'Other deductions'), { k: 'file', label: 'Payment proof', type: 'file', optional: true }, { k: 'notes', label: 'Notes', optional: true }] as any[] : [])]} />
-      {!more && <div><button type="button" className="fh-link" onClick={() => setMore(true)}>Add proof, charges, discount or notes</button></div>}
+      <Fields v={{ ...v, gst: money(gst) }} set={(x) => setV((o: any) => ({ ...o, ...x }))} fields={[{ k: 'date', label: 'Payment date', type: 'date' }, num('bankAmount', 'Received Amount Total'), { k: 'gst', label: 'GST in this payment', readOnly: true, optional: true, hint: 'Worked out from the invoice' }, { ...num('tdsAmount', 'TDS Deducted by Client'), hint: 'Money the client kept back as TDS' }, { k: 'tdsSection', label: 'TDS section', type: 'select', options: sections.map((s: any) => [s.name, `${s.name}, ${s.rate}%`]), hide: !n('tdsAmount') }, ...(more ? [{ k: 'method', label: 'Method', type: 'select', options: co.paymentMethods }, { k: 'reference', label: 'Transaction reference', optional: true }, num('bankCharges', 'Bank charges'), num('discount', 'Discount or settlement'), num('otherDeductions', 'Other deductions'), { k: 'file', label: 'Payment proof', type: 'file', optional: true }, { k: 'notes', label: 'Notes', optional: true }] as any[] : [])]} />
+      {!more && <div><button type="button" className="fh-link" onClick={() => setMore(true)}>Add method, reference, proof, charges or notes</button></div>}
       <Rows rows={[['Settled by this payment', settled], ['Outstanding after this', left, true]]} />
       {twin ? <Note tone="bad">This reference is already recorded on this invoice.</Note> : left < 0 ? <Note tone="bad">This is {money(-left)} more than the outstanding amount.</Note> : settled > 0 && <Note tone="good">{left === 0 ? 'This closes the invoice as Paid.' : 'The invoice will show as Partial.'}</Note>}
       {error && <Note tone="bad">{error}</Note>}
@@ -68,7 +71,7 @@ export function Receive({ all, after, byInvoice }: { all: any[]; after: () => vo
       {way === 'DIRECT' ? <Direct after={after} /> : <div className="fh-grid">
         <div className="s5 fh-form">
           <label className="fh-field"><span>Invoice number</span><select value={id} onChange={(e) => setId(e.target.value)}><option value="">Choose</option>{!!due.length && <optgroup label="Payment due">{due.map(name)}</optgroup>}{!!fresh.length && <optgroup label="Assigned to Finance, not added yet">{fresh.map(name)}</optgroup>}{!!paid.length && <optgroup label="Paid">{paid.map(name)}</optgroup>}</select></label>
-          {inv ? <Rows rows={[['Sub total, without GST', inv.taxable], ['GST', inv.gst], ['Bill total', inv.total, true], ['Received so far', inv.received], ['TDS cut so far', inv.tds], ['Outstanding', inv.outstanding, true]]} /> : <p className="fh-sub">The sub total, GST and bill total show here.</p>}
+          {inv ? <Rows rows={[['Sub total, without GST', inv.taxable], ['GST', inv.gst], ['Bill total', inv.total, true], ['Received so far', inv.received], ['TDS deducted so far', inv.tds], ['Outstanding', inv.outstanding, true]]} /> : <p className="fh-sub">The sub total, GST and bill total show here.</p>}
         </div>
         {inv && <div className="s7">{inv.outstanding <= 0 ? <Note tone="good">This invoice is fully paid. Nothing is left to receive.</Note> : !ready ? <Note tone="warn">Set the accounts start date of {short(inv.company)} first. <Link href="/dashboard/finance-hub/settings">Open finance settings</Link></Note> : <Payment key={inv.invoiceId + inv.outstanding} inv={inv} after={after} />}</div>}
       </div>}
